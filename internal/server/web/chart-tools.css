@@ -1,0 +1,51 @@
+.workspace { position: relative; }
+.chart-drawing-overlay {
+  position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2;
+  pointer-events: none;
+}
+.chart-drawing-overlay[hidden], .chart-tools[hidden], .chart-tool-hint[hidden] { display: none; }
+#chartToolsDock:empty { display: none; }
+.chart-tools {
+  display: grid; grid-template-columns: 17px auto 23px 23px; align-items: center;
+  gap: 2px; width: max-content; max-width: 100%; padding: 3px;
+  border: 1px solid #394653; border-radius: 4px; background: #111820; color: #eaf0f7;
+  margin: 2px auto;
+}
+.chart-tools.floating { position: absolute; z-index: 12; margin: 0; }
+.chart-tools button {
+  height: 24px; min-height: 24px; padding: 0 3px; display: inline-flex;
+  align-items: center; justify-content: center; gap: 3px; font-size: 10px;
+  line-height: 1; white-space: nowrap;
+}
+.chart-tools [data-drawing-handle] {
+  padding: 0; touch-action: none; cursor: grab; color: #a8b7c7; font-size: 15px;
+}
+.chart-tools [data-drawing-handle]:active { cursor: grabbing; }
+.chart-tools [data-drawing-style], .chart-tools [data-drawing-clear] { font-size: 14px; }
+.chart-tools [data-drawing-tool][aria-pressed="true"] {
+  background: #a9c7ff; border-color: #a9c7ff; color: #0b182a;
+}
+.chart-tools button:disabled { opacity: .46; cursor: default; }
+.chart-slope-icon {
+  display: block; width: 10px; height: 2px; border-radius: 2px;
+  background: currentColor; transform: rotate(-37deg);
+}
+.chart-tool-hint {
+  grid-column: 1 / -1; max-width: 112px; padding: 2px 3px;
+  color: #c5d8f8; font-size: 10px; line-height: 1.25; white-space: normal;
+}
+.chart-tools-armed canvas.has-crosshair { cursor: crosshair; }
+.chart-line-style {
+  position: fixed; inset: auto; width: 188px; max-width: calc(100vw - 8px);
+  margin: 0; padding: 9px 10px; border: 1px solid #526275;
+  border-radius: 5px; background: #161e28; color: #edf3fb;
+  box-shadow: 0 5px 25px #0009; font-size: 12px;
+}
+.chart-line-style strong { display: block; margin: 0 0 6px; font-weight: 750; }
+.chart-line-style label {
+  display: grid; grid-template-columns: 1fr 85px; align-items: center; gap: 8px;
+  min-height: 27px; margin-bottom: 4px;
+}
+.chart-line-style input, .chart-line-style select { height: 25px; width: 100%; padding: 0 3px; font-size: 11px; }
+.chart-line-style button { width: 100%; min-height: 25px; margin-top: 4px; }
+.chart-line-style [data-drawing-measurement] { margin: 0 0 7px; color: #b8c9de; font-size: 11px; line-height: 1.35; }

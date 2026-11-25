@@ -5,6 +5,7 @@
 // application in replay mode against it, and drives the real replay lifecycle.
 //
 //   node scripts/replay-panel-check.mjs
+//   node scripts/replay-panel-check.mjs --rvol  (chart histogram and backward seek)
 //
 // It manages its own server and recording; nothing needs to be running first.
 import { spawn } from 'node:child_process';
@@ -81,10 +82,29 @@ try {
   await waitForApp();
   await installProbe();
 
+  failureContext = { fixture, symbol: 'AAPL' };
+  if (process.argv.includes('--rvol')) await checkRVOL(fixture);
+  else await checkADR(fixture);
+} catch (error) {
+  // The DevTools session is still open here, so the core's own answers can be
+  // captured while the failure is live rather than reconstructed afterwards.
+  if (socket && failureContext) {
+    try { error.message += `\n  core said: ${JSON.stringify(await diagnose(failureContext.fixture, failureContext.symbol))}`; } catch (_) {}
+  }
+  throw error;
+} finally {
+  socket?.close();
+  browser?.kill();
+  server?.kill('SIGKILL');
+  // Chrome unlinks its profile asynchronously, and a cleanup failure here would
+  // otherwise replace whatever the check was actually reporting.
+  await sleep(250);
+  try { rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (_) {}
+}
+
+async function checkADR(fixture) {
   const aapl = fixture.readings.AAPL;
   const nvda = fixture.readings.NVDA;
-  failureContext = { fixture, symbol: 'AAPL' };
-
   step('seeking to a paused mid-session position');
   await position(fixture, fixture.lateSteadyUS);
   // Selected once, with the replay already positioned. Every seek after this must
@@ -157,21 +177,37 @@ try {
   expect('after advancing past the later low', afterLow, aapl, aapl.after);
 
   console.log('replay panel check: real replay seek, pause, reload, and no-look-ahead passed');
-} catch (error) {
-  // The DevTools session is still open here, so the core's own answers can be
-  // captured while the failure is live rather than reconstructed afterwards.
-  if (socket && failureContext) {
-    try { error.message += `\n  core said: ${JSON.stringify(await diagnose(failureContext.fixture, failureContext.symbol))}`; } catch (_) {}
+}
+
+async function checkRVOL(fixture) {
+  step('checking one-minute RVOL across a backward seek');
+  await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
+  // Each of the 19 earlier candles has six 100-share trades. At 09:49:50
+  // all six trades are present. At 09:49:20 only three have arrived, so
+  // 300 / ((19 * 600 + 300) / 20) rounds to 0.51.
+  for (const [offset, expected] of [[10e6, '1.00×'], [40e6, '0.51×']]) {
+    const targetUS = fixture.endUS - offset;
+    await position(fixture, targetUS);
+    const { replay } = await (await fetch(target + '/api/external-replay/status')).json();
+    if (replay.state !== 'paused' || replay.position_us !== targetUS) throw new Error('Unexpected replay position: ' + JSON.stringify(replay));
+    await evaluate(`(() => {
+      const button = document.querySelector('#barRVOLButton');
+      if (button.getAttribute('aria-pressed') !== 'true') button.click();
+    })()`);
+    let reading;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      reading = await evaluate(`document.querySelector('#barRVOLStatus').textContent`);
+      if (reading.endsWith(expected)) break;
+      await sleep(100);
+    }
+    if (!reading.endsWith(expected)) {
+      const chart = await evaluate(`({enabled: document.querySelector('#barRVOLButton').getAttribute('aria-pressed'),
+        size: document.querySelector('#replayChartCanvas').getBoundingClientRect().toJSON(), bars: window.__tapeReadingChart.state().bars.slice(-3)})`);
+      throw new Error(`Expected paused RVOL ${expected}, got "${reading}". Chart: ${JSON.stringify(chart)}`);
+    }
   }
-  throw error;
-} finally {
-  socket?.close();
-  browser?.kill();
-  server?.kill('SIGKILL');
-  // Chrome unlinks its profile asynchronously, and a cleanup failure here would
-  // otherwise replace whatever the check was actually reporting.
-  await sleep(250);
-  try { rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (_) {}
+
+  console.log('One-minute RVOL passed in historical replay: 1.00× at 09:49:50, 0.51× after seeking back to 09:49:20.');
 }
 
 function expect(label, reading, instrument, want) {

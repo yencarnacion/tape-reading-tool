@@ -35,15 +35,22 @@ label shows that candle's Eastern time (or date for daily bars). Crosshairs also
 work in replay and Live Rewind. Moving through volume panes keeps the time guide
 without displaying a price for the volume scale. Leaving the chart clears them.
 
-The one-minute chart also has an optional **5D RVOL** experiment. It starts off;
-click **5D RVOL OFF** to show a compact cumulative-volume histogram below the
-existing volume pane, with a **1×** reference and the latest multiple on the
-right. **VOL ON/OFF** independently controls the original volume bars, candle
-volume, and day total. Both choices persist under **CONTROLS → DISPLAY**.
-Turning RVOL off restores the original candle/volume layout and stops its
-history requests. The existing **RVOL PACE** readout stays independent.
-See [5-day cumulative RVOL](docs/CUMULATIVE_RVOL.md) for the session definition,
-IBKR/Massive support, history requirements, and verification.
+The **1m RVOL** switch shows one relative-volume column for each one-minute
+price candle at the bottom of the chart. Each column divides that candle’s
+volume by the average of the latest 20 one-minute volumes, including its own.
+The forming minute updates as trades arrive. The next minute opens a new column.
+Red is below 0.8×, blue begins at 0.8×, lighter blue at 1.25×, and the
+lightest blue at 4×. Dotted lines mark those three thresholds.
+
+The pane reads the existing chart candles in live, demo, and historical replay.
+It needs 20 observed one-minute bars with a positive average. The **VOL**
+switch independently controls the raw one-minute volume pane. The RVOL switch
+is off on a fresh profile and remembers the previous 5D RVOL switch setting
+on upgrade. The separate **RVOL PACE** readout still uses one-minute pace.
+AlgoCollective’s TradingView indicator on a two-minute chart with a 10-bar
+lookback covers 20 minutes of continuous trading. Tape’s 20-bar lookback
+covers that same time while showing each minute’s volume spike separately.
+[TradingView indicator](https://www.tradingview.com/script/BZeVHovb-Relative-Volume-Indicator-RVOL/)
 
 The one-minute chart also offers a saved **GEX ON/OFF** strike overlay (off by
 default). Teal positive and amber negative bars align with option strikes on the
@@ -477,7 +484,7 @@ A compact readout above time and sales shows **C/AVG**, explicit **BUY / SELL** 
 - TIRED (25–59) and CLIMAX (60+) use DaiDai's stock-only accelerating-leg heuristic. Daily extension alone does not produce exhaustion. Seven consecutive completed minutes are required, and a preceding climax is retained within the last 16 completed minutes through its first turn. These labels work without options data and are separate from the options panel's existing exhaustion watch.
 - PUSH, EASE, PULL, and FLIP measure classified flow and midpoint progress over 15 seconds, comparing the prior 15 seconds. FLIP also requires matching opposite flow over 5 seconds. Thin, stale, or incomplete tape shows QUIET / BUILD. **TURN** requires a completed minute close through the preceding three candles' lows/highs after a measurable preceding leg. FLIP and PULL are early warnings, not a completed turn. Automatic trendline confirmation keeps its own definition.
 - DAY is the developing close-to-close daily run, including the current price. BB is signed percent beyond the upper (+) or lower (−) daily Bollinger band; IN means inside. Like DaiDai, bands use 19 prior closes plus current price, 20 periods and 2 population standard deviations. Daily history is shared with the Daily Map loader. Provider adjustment semantics can differ from DaiDai; equal arithmetic does not guarantee equal provider prices.
-- 3m VOL is the last three completed minutes / median volume at the same clock window in up to five earlier loaded sessions, requiring three complete windows. It reuses prepared minute history through a bounded read of the local cache even when the market chart is hidden, with no additional provider request. The existing chart can still hydrate its own history in the background. A missing minute is unknown, not zero. RVOL PACE retains its separate projected-current-minute / recent-candle baseline. The optional 5D cumulative RVOL histogram compares the RTH cumulative prefix with five prior sessions; its violet latest-value arrow denotes above/below 1× normal volume, not price direction.
+- 3m VOL is the last three completed minutes / median volume at the same clock window in up to five earlier loaded sessions, requiring three complete windows. It reuses prepared minute history through a bounded read of the local cache even when the market chart is hidden, with no additional provider request. The existing chart can still hydrate its own history in the background. A missing minute is unknown, not zero. RVOL PACE retains its separate projected-current-minute / recent-candle baseline. The optional 1m RVOL histogram compares each one-minute candle’s volume with its 20-bar average.
 - A DaiDai ticker click can carry an optional `alert_context` snapshot containing direction, CONT, MR direction, industry and timestamp. It is shown in details as alert-time context, separate from current readings. Manual ticker selection or replay detach clears it. Future timestamps and mismatched symbols are rejected; an old aggregate-replay click is left without scores when the exact snapshot is unavailable. Legacy review ranks are never renamed CONT. The public tool does not recreate scanner-wide industry confirmation.
 
 These are descriptive, uncalibrated heuristics, not probabilities or entry instructions. News, sentiment, catalyst quality, float rotation, and forced liquidation are unchecked. Replay calculations exclude later sessions and developing candles from completed-turn evidence. Live Rewind keeps the strip on the main live tape; it does not present these readings as rewound data.

@@ -1,80 +1,54 @@
 import assert from 'node:assert/strict';
-import { CumulativeRVOL, minutePaneLayout, drawCumulativeRVOL } from '../internal/server/web/cumulative-rvol.js';
+import { drawBarRVOL, minutePaneLayout, minuteRVOL, relativeVolumeColor } from '../internal/server/web/bar-rvol.js';
 
-const clockUS = Date.parse('2026-10-09T10:00:10-04:00') * 1000;
-const input = { enabled: true, symbol: 'AAPL', identity: 'live|1', clockUS };
-let changed = 0, now = 0;
-const requests = [];
-const study = new CumulativeRVOL({ changed: () => changed++, now: () => now,
-  fetcher: (url, options) => new Promise(resolve => requests.push({url, options, resolve})) });
-const answer = (symbol = 'AAPL', ratio = 4.35) => ({ symbol, status: 'ready', through_us: clockUS,
-  points: [{time_us: clockUS - 70e6, ratio, up: true}], baseline_sessions: ['1','2','3','4','5'] });
-async function finish(request, result) {
-  request.resolve({ok: true, json: async () => result});
-  await new Promise(resolve => setImmediate(resolve));
-}
-study.sync({...input, enabled:false});
-assert.equal(requests.length,0,'default-off must not request history');
-study.sync(input); study.sync(input);
-assert.equal(requests.length,1,'only one request in flight');
-await finish(requests[0],answer());
-study.sync(input);
-assert.equal(requests.length,1,'no per-frame polling');
-study.sync({...input,clockUS:clockUS+51e6});
-assert.equal(requests.length,1,'allow the next minute to settle');
-study.sync({...input,clockUS:clockUS+60e6});
-assert.equal(requests.length,2);
-study.sync({...input,enabled:false});
-assert.ok(requests[1].options.signal.aborted,'off cancels loading');
-await finish(requests[1],answer());
-assert.equal(study.result,null,'late disabled result ignored');
-study.sync(input);
-study.sync({...input,symbol:'MSFT'});
-assert.ok(requests[2].options.signal.aborted);
-await finish(requests[2],answer());
-assert.equal(study.result.status,'loading','old symbol must not reappear');
-await finish(requests[3],answer('MSFT',2));
-assert.equal(study.result.symbol,'MSFT');
-study.sync({...input,symbol:'MSFT',identity:'massive|2'});
-assert.equal(study.result.status,'loading','provider change clears baseline');
-await finish(requests[4],answer('MSFT'));
-study.sync({...input,symbol:'MSFT',identity:'massive|2',clockUS:clockUS-60e6});
-assert.equal(requests.length,6,'backward clock refreshes the result');
-requests[5].resolve({ok:false});
-await new Promise(resolve=>setImmediate(resolve));
-assert.equal(study.result.status,'unavailable'); assert.equal(study.points.size,0,'failed refresh must hide stale numbers');
-study.sync({...input,symbol:'MSFT',identity:'massive|2',clockUS:clockUS-60e6});
-assert.equal(requests.length,6,'paced retry');
-now = 16000;
-study.sync({...input,symbol:'MSFT',identity:'massive|2',clockUS:clockUS-60e6});
-await finish(requests[6],answer('MSFT'));
-study.sync({...input,symbol:'MSFT',identity:'massive|2',clockUS:clockUS+86400e6});
-assert.equal(study.result.status,'loading','session rollover clears yesterday');
-await finish(requests[7],answer('MSFT'));
-study.reset();
+const open = Date.parse('2026-11-20T09:30:00-05:00') * 1000;
+const minute = 60e6;
+const candle = (n, volume) => ({timeUS: open + n * minute, volume});
+const history = Array.from({length: 19}, (_, i) => candle(i, 100));
+assert.deepEqual(minuteRVOL(history), Array(19).fill(null));
+const forming = [...history, candle(19, 50)];
+assert.equal(minuteRVOL(forming).at(-1), 50 / (1950 / 20), 'the forming minute uses only volume received so far');
+const closed = [...history, candle(19, 500)];
+const next = [...closed, candle(20, 60)];
+assert.deepEqual(minuteRVOL(next).slice(-2), [500 / 120, 60 / 118], 'each candle has a separate ratio and the oldest volume rolls off');
+assert.deepEqual(minuteRVOL(next, 20), minuteRVOL(next).slice(20), 'offscreen history seeds the first visible candle');
+assert.equal(minuteRVOL([...history, candle(19, 0)]).at(-1), 0);
+assert.equal(minuteRVOL(closed.map(bar => ({...bar, volume:0}))).at(-1), null);
+const missing = [...history, candle(19, NaN), candle(20, 100)];
+assert.deepEqual(minuteRVOL(missing, 19), [null, 1], 'skip a missing volume, count a genuine zero');
+assert.deepEqual(minuteRVOL(missing, 20), [1], 'an offscreen missing volume cannot shorten the baseline');
+assert.deepEqual(minuteRVOL([...history, candle(1440, 100)]).slice(-1), [1], 'a time gap adds no synthetic bars');
+assert.deepEqual([.79, .8, 1.249, 1.25, 3.999, 4].map(relativeVolumeColor),
+  ['#f23645', '#2962ff', '#2962ff', '#5b9cf6', '#5b9cf6', '#90bff9']);
 
 for (const height of [280,500,650]) {
-  const originalVolume = Math.max(45,Math.min(92,(height-25-20)*.22));
+  const originalVolume = Math.max(45, Math.min(92, (height - 25 - 20) * .22));
   const original = minutePaneLayout(height,true,false);
-  assert.equal(original.volumeHeight,originalVolume);
-  assert.equal(original.priceBottom,height-20-originalVolume-8,'off restores original price height');
+  assert.equal(original.volumeHeight, originalVolume);
+  assert.equal(original.priceBottom, height - 20 - originalVolume - 8);
   const both = minutePaneLayout(height,true,true);
-  assert.ok(both.priceBottom>both.top+100,'candles retain room');
-  assert.ok(both.priceBottom<both.volumeTop && both.volumeBottom<both.rvolTop,'panes cannot overlap');
-  const rvolOnly = minutePaneLayout(height,false,true);
-  assert.ok(rvolOnly.priceBottom>both.priceBottom,'hiding volume returns its space to candles');
-  assert.equal(minutePaneLayout(height,false,false).priceBottom,height-20);
+  assert.ok(both.priceBottom > both.top + 100 && both.volumeBottom < both.rvolTop);
+  assert.ok(minutePaneLayout(height,false,true).priceBottom > both.priceBottom);
+  assert.equal(minutePaneLayout(height,false,false).priceBottom, height - 20);
 }
 
-// Verify time alignment, the always-visible 1x reference, and below-normal RVOL.
-const text = [], rects = [];
-const ctx = new Proxy({}, { get: (_,name) => name === 'fillText' ? (...args)=>text.push(args)
-  : name === 'fillRect' ? (...args)=>rects.push(args) : ()=>{}, set:()=>true });
-study.setResult(answer('AAPL',.5));
-drawCumulativeRVOL(ctx,study,{visible:[{timeUS:clockUS-130e6},{timeUS:clockUS-70e6}],xAt:i=>10+i*8,bodyWidth:4,left:7,right:500,width:556,top:100,bottom:188});
-assert.ok(text.some(args=>args[0]==='1×'));
-assert.ok(text.some(args=>args[0]==='↓0.50×'));
-assert.ok(rects.some(args=>args[0]===16),'RVOL histogram aligns to second matching candle, not row zero');
-study.reset();
-assert.ok(changed>0);
-console.log('cumulative RVOL: default-off, cancellation, stale responses, providers, retry, clock, layout, and histogram checks passed');
+const rects = [], labels = [], guides = [];
+const ctx = new Proxy({}, {
+  get(target, key) {
+    if (key === 'fillRect') return (...args) => rects.push([target.fillStyle, ...args]);
+    if (key === 'fillText') return label => labels.push(label);
+    if (key === 'stroke') return () => guides.push(target.strokeStyle);
+    return () => {};
+  }
+});
+const pane = {start: 0, xAt: i => 10 + i * 8, bodyWidth: 4, left: 7, right: 300, width: 356, top: 100, bottom: 188};
+assert.ok(drawBarRVOL(ctx, next, pane).includes('0.51×'));
+assert.deepEqual(guides.slice(-3), ['#787b86','#787b86','#e040fb']);
+const columns = rects.filter(([color]) => color === '#90bff9' || color === '#f23645');
+assert.deepEqual(columns.map(([color,x,,width]) => [color,x,width]), [['#90bff9',160,4],['#f23645',168,4]],
+  'adjacent minute columns use their own candle centers and body widths');
+assert.ok(labels.includes('0.51×') && labels.includes('RVOL 1m · 20'));
+rects.length = 0;
+drawBarRVOL(ctx, next, {...pane,start:20});
+assert.deepEqual(rects.filter(([color])=>color === '#f23645').map(row => [row[1],row[3]]), [[8,4]]);
+console.log('Passed 20-bar one-minute RVOL formula, forming bars, candle alignment, warmup, colors, and pane layout.');

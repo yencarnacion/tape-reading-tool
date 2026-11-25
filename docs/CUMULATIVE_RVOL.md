@@ -1,20 +1,6 @@
-# Experimental 5-day cumulative RVOL
+# Five-session cumulative RVOL API
 
-Enable **5D RVOL** in the one-minute chart toolbar or **CONTROLS → DISPLAY**.
-It is off by default. The histogram occupies its own compact pane beneath the
-existing volume pane; it never draws over candles, VWAP, moving averages,
-trendlines, or reference levels. Its time positions match the visible candles.
-The yellow **1×** reference remains visible both below and above normal volume.
-The most recent completed-minute multiple appears on the right.
-
-**VOL** independently hides/shows the existing one-minute volume bars and
-large candle/day-volume readouts. Hiding a pane returns its space to price.
-Both choices persist in browser settings. Switching RVOL off restores the
-original price/volume geometry. Daily charts, tape analytics, Live Rewind, and
-the existing median-based **RVOL PACE** retain their separate behavior.
-In very short stacked layouts, the daily-map inset temporarily hides while
-RVOL is on so it cannot cover price and spill into volume/RVOL. Enlarging the
-chart or switching RVOL off restores it with its existing selection.
+The one-minute chart now shows one RVOL column per candle. The five-session cumulative calculation remains available to API clients. [Current chart guide](../README.md)
 
 ## Calculation
 
@@ -39,18 +25,10 @@ For a completed minute ending at time `t` in New York:
   one-minute aggregates**. IBKR live prints are not added to IBKR history;
   Massive trades are not combined with an IBKR baseline. Providers can report
   different RVOL values because of differences in volume filtering.
-- The forming minute is excluded. A **10:15 ET** as-of time includes the
-  completed **10:14–10:15** bar. The initial request runs when enabled; subsequent
-  refreshes allow five seconds after the minute boundary for finalized data.
-  The current session's prefix is refreshed so late/revised aggregates can be
-  included. It is a completed-minute indicator, not tick-by-tick projected RVOL.
-- Histogram colors follow each minute candle's direction; they do not classify
-  buying/selling volume. Its violet latest-value arrow shows above/below 1× normal cumulative volume; a brighter violet marks 2× or more. The right-hand value describes the latest returned
-  RTH minute even when after-hours candles have moved the RTH bars off screen.
-- A zero baseline yields no ratio. An unavailable provider or incomplete
-  five-session baseline shows a message and no fabricated multiple. Hover the
-  RVOL button for the as-of time and baseline dates. Before the first completed
-  RTH minute (and on weekends), the study waits.
+- At **10:15 ET**, the latest eligible bar covers **10:14–10:15**. A request
+  after the next minute boundary can refresh the current session's completed
+  bars and pick up late or revised aggregates.
+- A zero baseline yields no ratio. Unavailable history or fewer than five prior sessions produces an availability status.
 
 ## Data and lifecycle
 
@@ -69,12 +47,7 @@ historical volumes. It shares the background-history gate so it does not add
 concurrent bulk history downloads. Same-minute requests share a cached result;
 completed prior-session history persists on disk.
 
-The endpoint is `POST /api/cumulative-rvol?symbol=SYMBOL`, restricted to the
-active ticker and same-origin browser requests. Loading is asynchronous and
-does not modify the chart's bar store or the streaming feed. Disabling RVOL,
-hiding the chart/tab, entering Live Rewind, changing ticker/provider, or
-reloading cancels/invalidates requests. Late responses cannot restore a stale
-number. Provider errors are sanitized and retried with a delay.
+The legacy endpoint is `POST /api/cumulative-rvol?symbol=SYMBOL`. It accepts same-origin requests for the active ticker. The chart histogram computes its ratios locally from the chart bars.
 
 Historical replay with an explicit IBKR or Massive provider uses the replay
 clock, never wall time, and excludes forming/future minutes. A mixed-provider
@@ -88,16 +61,5 @@ Provider references:
 ## Verification
 
 ```sh
-go test -race ./...
-go vet ./...
-node scripts/cumulative-rvol-check.mjs
-CHROME=google-chrome node scripts/cumulative-rvol-browser-check.mjs
+go test ./internal/server -run CumulativeRVOL
 ```
-
-The browser check uses clearly fabricated data with no provider credentials.
-It exercises 1280×800, 1440×900, 902×720, and 800×800 layouts, original-layout
-restoration, persistent independent toggles, unchanged candle data, both live
-feed modes, unavailable history, stale ticker responses, and hiding the study.
-It saves review screenshots under `RVOL_SCREENSHOT_DIR` (default
-`/tmp/cumulative-rvol-ui`). A live funded/permissioned provider smoke test is
-separate from these deterministic checks.

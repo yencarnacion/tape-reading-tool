@@ -158,8 +158,20 @@ try {
   trade('16:01:01', 118.1, [14, 12, 41]);
   await waitFor(async () => (await chart())?.bars.at(-1)?.close === 118.1, 'after-hours candle');
   assert.equal((await chart()).bars.length, 5);
+  await evaluate(`document.querySelector('#barRVOLButton').click()`);
+  const shownRVOL = () => evaluate(`document.querySelector('#barRVOLStatus').textContent`);
+  await waitFor(async () => (await shownRVOL()).includes('Need 20'), 'one-minute RVOL warmup');
+  // The five existing volumes total 2032. Fourteen more 100-share minutes bring
+  // the prior 19 to 3432. The 20th minute starts with 200, then reaches 600.
+  for (let m = 2; m <= 15; m++) trade('16:' + String(m).padStart(2, '0') + ':00', 118, [12], 100);
+  trade('16:16:00', 118, [12], 200);
+  await waitFor(async () => (await shownRVOL()).endsWith('1.10×'), 'forming minute RVOL');
+  trade('16:16:30', 118, [12], 400);
+  await waitFor(async () => (await shownRVOL()).endsWith('2.98×'), 'a second trade increases the same column');
+  trade('16:17:00', 118, [12], 100);
+  await waitFor(async () => (await shownRVOL()).endsWith('0.64×'), 'the next minute gets a separate column');
   assert.equal(errors.length, 0, JSON.stringify(errors));
-  console.log('Passed: real gateway/server/browser history load, two new premarket candles, special-report filtering, RTH transition, and after-hours updates.');
+  console.log('Passed: gateway/server/browser history, premarket candles, special-report filtering, RTH transition, and one RVOL reading per minute with intraminute updates.');
 } finally {
   ws?.close();
   await stopChild(browser);

@@ -57,7 +57,7 @@ function snapshot() {
     }
   }
   trades.push({s:trades.length+1,t:at,r:at*1000,p:100,z:100,c:'at_ask',d:1});
-  return {type:'snapshot', symbol, server_time_ms:at, market_chart:true, xtra:true,
+  return {type:'snapshot', symbol, server_time_ms:at, market_chart:true, xtra:true, options_enabled:true,
     rewind:{enabled:true,buffer_seconds:180,max_prints_per_second:2000,auto_return_seconds:60},
     snapshot:{symbol,generation,trades,history:[symbol],quote:{bid:99.99,ask:100,bid_size:100,ask_size:100,last_price:100,last_time_ms:at,previous_close:99.7},
       status:{mode,state:mode==='replay'?'paused':'live',connected:true}},
@@ -141,7 +141,7 @@ async function layout() {
     return {bars:chart.bars,scale:chart.scale,canvas:document.querySelector('#replayChartCanvas').getBoundingClientRect().toJSON(),
       lower:document.querySelector('#lowerPanelSlot').getBoundingClientRect().toJSON(),
       candles:window.__gexDraw.rects.filter(r=>['#34c7d9','#ff4d5e'].includes(r.color)),
-      studies:window.__gexDraw.text.filter(r=>['VOLUME','5D CUM RVOL'].includes(r.text)),
+      studies:window.__gexDraw.text.filter(r=>['VOLUME','RVOL 1m · 20'].includes(r.text)),
       lowerPanel:document.querySelector('#lowerPanelPicker').value,primary:window.__tapePanelDebug.activePanelId};
   })()`);
 }
@@ -274,11 +274,11 @@ try {
   await command('Page.bringToFront');await waitFor(`!document.hidden&&${ready}`);
   await command('Target.closeTarget',{targetId:background.targetId});
   // Additional volume studies must keep their own geometry and not consume GEX space.
-  await click('cumulativeRVOLButton');await waitFor(`window.__gexDraw.text.some(r=>r.text==='5D CUM RVOL')`);await waitFor(ready);await checkGeometry();
+  await click('barRVOLButton');await waitFor(`window.__gexDraw.text.some(r=>r.text==='RVOL 1m · 20')`);await waitFor(ready);await checkGeometry();
   const studies=await layout();await click('gexOverlayButton');await waitFor(empty);assert.deepEqual(await layout(),studies);
   await click('gexOverlayButton');await waitFor(ready);await click('volumeButton');await waitFor(`!window.__gexDraw.text.some(r=>r.text==='VOLUME')`);await checkGeometry();
   await capture('gex-overlay-with-rvol');
-  await click('volumeButton');await click('cumulativeRVOLButton');await waitFor(ready);
+  await click('volumeButton');await click('barRVOLButton');await waitFor(ready);
   await click('dailyChartTab');await waitFor(empty);assert.equal(await evaluate(`document.querySelector('#gexOverlayButton').hidden`),true);
   let stopped=requests.length;generation++;send();await sleep(250);assert.equal(requests.length,stopped,'daily view fetched overlay');
   await click('minuteChartTab');await waitFor(ready);

@@ -51,6 +51,7 @@ jobs:
         run: |
           node scripts/cumulative-rvol-browser-check.mjs
           node scripts/premarket-chart-check.mjs
+          node scripts/replay-panel-check.mjs --rvol
       - uses: actions/upload-artifact@v4
         if: always()
         with:

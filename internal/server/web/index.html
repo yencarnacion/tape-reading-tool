@@ -7,6 +7,7 @@
   <title>Tape Reading Tool</title>
   <link rel="icon" type="image/png" sizes="256x256" href="/favicon.png">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/chart-tools.css">
   <link rel="stylesheet" href="/auto-trendlines.css">
   <link rel="stylesheet" href="/options-volatility.css">
   <link rel="stylesheet" href="/gex.css">
@@ -87,7 +88,7 @@
             <button id="absorptionButton" class="active" type="button" aria-label="Volume and volatility adjusted absorption zones" aria-pressed="true">ABS ON</button>
             <button id="trendlinesButton" class="active" type="button" aria-label="Automatic trendlines" aria-pressed="true">TRENDLINES ON</button>
             <button id="volumeButton" class="active" type="button" aria-label="One-minute volume pane" aria-pressed="true" title="Show the existing volume bars, candle volume, and day volume">VOL ON</button>
-            <button id="cumulativeRVOLButton" type="button" aria-label="Experimental 5-day cumulative RVOL pane" aria-pressed="false">5D RVOL OFF</button>
+            <button id="barRVOLButton" type="button" aria-label="One-minute relative volume pane, 20-bar average" aria-describedby="barRVOLStatus" aria-pressed="false" title="One-minute candle volume divided by its 20-bar average, including the forming candle">1m RVOL OFF</button>
           </nav>
           <output id="gexbotStrip" class="gexbot-strip"></output>
           <div id="gexOverlayControls" class="gex-overlay-controls" hidden>
@@ -97,7 +98,7 @@
               <option value="30">0–30D</option><option value="60">0–60D</option><option value="120" selected>0–120D</option>
             </select>
           </div>
-          <output id="cumulativeRVOLStatus" class="study-screen-reader" aria-live="polite"></output>
+          <output id="barRVOLStatus" class="study-screen-reader" aria-live="off"></output>
           <div class="replay-chart-legend" aria-hidden="true">
             <span class="legend-vwap">VWAP 09:30</span>
             <span class="legend-sma9">SMA 9</span>
@@ -189,6 +190,16 @@
           <strong id="relativeVolumeValue">--</strong>
           <div class="rvol-track" aria-hidden="true"><i></i></div>
         </div>
+        <div id="chartToolsDock">
+          <div id="chartTools" class="chart-tools" role="group" aria-label="Chart drawing tools">
+            <button type="button" data-drawing-handle aria-label="Move drawing toolbar" title="Drag the toolbar anywhere in the workspace. With focus, use the arrow keys."><span aria-hidden="true">⠿</span></button>
+            <button type="button" data-drawing-tool="slope" aria-pressed="false" title="Click two candles to measure price speed in basis points per minute. 1 bp = 0.01%. With enough prior data, 1× is typical and 3× is three times typical for this duration. Escape cancels."><span class="chart-slope-icon" aria-hidden="true"></span>Slope</button>
+            <button type="button" data-drawing-style popovertarget="chartLineStyle" aria-expanded="false" aria-label="Line style" title="Set width, style and color. Click an existing line to edit it."><span aria-hidden="true">⚙</span></button>
+            <button type="button" data-drawing-clear aria-label="Clear all chart drawings" title="Delete every drawing in this tab." disabled><span aria-hidden="true">×</span></button>
+            <output class="chart-tool-hint" data-drawing-hint hidden></output>
+            <output class="study-screen-reader" data-drawing-status role="status"></output>
+          </div>
+        </div>
         <section id="momentumContext" class="momentum-context" aria-label="Current momentum and exhaustion context">
           <button type="button" class="momentum-summary" aria-haspopup="dialog" aria-controls="momentumDialog" aria-label="Open momentum context details"><span>C/AVG</span><strong data-momentum>—</strong><small aria-hidden="true">ⓘ</small></button>
           <output data-state data-tone="neutral">FLOW WAIT</output>
@@ -207,6 +218,15 @@
       <span id="streamText">0 PRINTS</span>
     </footer>
   </main>
+
+  <div id="chartLineStyle" class="chart-line-style" popover aria-label="Line style">
+    <strong data-style-target>New line style</strong>
+    <p data-drawing-measurement hidden></p>
+    <label>Color <input type="color" data-line-property="color" value="#a9c7ff"></label>
+    <label>Width <select data-line-property="width"><option value="1">1 px</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option><option value="6">6 px</option></select></label>
+    <label>Pattern <select data-line-property="dash"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+    <button type="button" data-drawing-dock title="Return the toolbar below relative volume">Reset toolbar position</button>
+  </div>
 
   <dialog id="momentumDialog" class="momentum-dialog" aria-labelledby="momentumTitle">
     <form method="dialog" class="dialog-heading"><strong id="momentumTitle">MOMENTUM CONTEXT</strong><button value="close" aria-label="Close momentum context">CLOSE</button></form>
@@ -231,8 +251,8 @@
         <label class="switch-row"><span>Daily run / BB readouts</span><input id="showDailyExtension" type="checkbox"><i></i></label>
         <label class="switch-row"><span>Absorption zones (Level 1 estimate)</span><input id="showAbsorption" type="checkbox"><i></i></label>
         <label class="switch-row"><span>1-minute volume pane</span><input id="showMinuteVolume" type="checkbox"><i></i></label>
-        <label class="switch-row"><span>5-day cumulative RVOL (experimental)</span><input id="showCumulativeRVOL" type="checkbox"><i></i></label>
-        <p class="control-note">RVOL stays below price and volume. Compares completed 09:30–16:00 ET minutes with the same time across 5 prior sessions from the selected provider. Updates each minute; needs historical data and the recording database.</p>
+        <label class="switch-row"><span>1-minute relative volume (20 bars)</span><input id="showBarRVOL" type="checkbox"><i></i></label>
+        <p class="control-note">Each column compares its one-minute candle’s volume with the average of the latest 20 candles, including that candle. Red is below 0.8×. Blue brightens at 1.25× and 4×.</p>
         <label class="switch-row"><span>Time &amp; sales</span><input id="showTape" type="checkbox"><i></i></label>
         <label class="switch-row"><span>Trade size</span><input id="showSize" type="checkbox"><i></i></label>
       </section>

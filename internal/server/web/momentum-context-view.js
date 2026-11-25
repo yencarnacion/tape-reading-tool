@@ -50,7 +50,7 @@ export class MomentumContextView {
     this.button.title = `C / AVGC15: ${m.ready ? `${m.ratio.toFixed(4)}; ${m.side > 0 ? 'UP' : m.side < 0 ? 'DOWN' : 'inside thresholds'}` : 'waiting for 15 same-session minute closes'}. Open momentum context details.`;
     this.root.querySelector('[data-state]').title = 'BUY/SELL PUSH: pressure and price agree. EASE: prior side is slowing. PULLBACK: price opposes the leg. FLOW FLIP: opposite 15s and 5s pressure. These are early flow readings, not completed turns.';
     this.root.querySelector('[data-setup]').title = t.turnDirection ? 'TURN: a completed minute closed through the previous three candles’ range after a measured leg.' : 'TIRED: exhaustion 25–59. CLIMAX: 60+. NO CLIMAX: no qualifying accelerating climax in the observed leg; it does not establish continuation.';
-    this.root.querySelector('[data-rvol]').title = `Last three completed minutes versus the median of the same clock window in ${t.baselineSessions || 0} prior sessions; at least three required. ↑ means above normal volume, ↓ below normal. Violet denotes volume, not price direction. Separate from RVOL PACE and 5D cumulative RVOL.`;
+    this.root.querySelector('[data-rvol]').title = `Last three completed minutes versus the median of the same clock window in ${t.baselineSessions || 0} prior sessions; at least three required. ↑ means above normal volume, ↓ below normal. Violet denotes volume, not price direction. The chart’s RVOL uses twenty one-minute volume bars.`;
     const second = Math.floor(reading.nowUS / 1e6);
     if (this.dialog.open && this.detailsSecond !== second) { this.detailsSecond = second; this.renderDetails(); }
   }

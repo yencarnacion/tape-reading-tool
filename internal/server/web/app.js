@@ -1,6 +1,7 @@
 import { absorptionZonesAt, drawAbsorptionZones, absorptionTimeX, absorptionHit, absorptionDescription } from './absorption-overlay.js';
 import { providerDayVolume } from './day-volume.js';
 import { createChartCrosshair } from './chart-crosshair.js';
+import { createChartTools } from './chart-tools.js';
 import { dailyExtension, dailyExtensionLabels } from './daily-extension.js';
 import { formatTradeSize, tradeSizeLabel } from './trade-size.js';
 import {
@@ -19,7 +20,7 @@ import { AutoTrendlinesController } from './auto-trendlines-controller.js';
 import { ChartHistoryLoader, mergeChartHistory } from './chart-history.js';
 import { createLowerPanelHost, lowerPanelSettings, DEFAULT_LOWER_PANEL } from './lower-panel-slot.js';
 import { DailyMapHistory, dailyMapModel, DAILY_MAP_SESSIONS } from './day-map.js';
-import { CumulativeRVOL, minutePaneLayout, drawCumulativeRVOL } from './cumulative-rvol.js';
+import { minutePaneLayout, drawBarRVOL } from './bar-rvol.js';
 import { MomentumContextModel } from './momentum-context-model.js';
 import { MomentumContextView } from './momentum-context-view.js';
 import { GEXOverlayController } from './gex-overlay-controller.js';
@@ -48,10 +49,10 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     dayContextTitle: $('dayContextTitle'), dayContextDaily: $('dayContextDaily'), dayContextIntraday: $('dayContextIntraday'),
     replayMarketPanel: $('replayMarketPanel'), replayChart: $('replayChartCanvas'), replayChartEmpty: $('replayChartEmpty'),
     dailyChart: $('dailyChartCanvas'), dailyChartEmpty: $('dailyChartEmpty'), minuteChartTab: $('minuteChartTab'), dailyChartTab: $('dailyChartTab'),
-    absorptionButton: $('absorptionButton'), showAbsorption: $('showAbsorption'), volumeButton: $('volumeButton'), cumulativeRVOLButton: $('cumulativeRVOLButton'),
+    absorptionButton: $('absorptionButton'), showAbsorption: $('showAbsorption'), volumeButton: $('volumeButton'), barRVOLButton: $('barRVOLButton'),
     gexOverlayButton: $('gexOverlayButton'), gexOverlayScope: $('gexOverlayScope'),
     gexOverlayControls: $('gexOverlayControls'), gexOverlayStatus: $('gexOverlayStatus'),
-    showMinuteVolume: $('showMinuteVolume'), showCumulativeRVOL: $('showCumulativeRVOL'), cumulativeRVOLStatus: $('cumulativeRVOLStatus'),
+    showMinuteVolume: $('showMinuteVolume'), showBarRVOL: $('showBarRVOL'), barRVOLStatus: $('barRVOLStatus'),
     tapePanel: $('tapePanel'), tapeRows: $('tapeRows'), sizeHeading: $('sizeHeading'),
     tickerForm: $('tickerForm'), tickerInput: $('tickerInput'), historySelect: $('historySelect'), companyName: $('companyName'), externalReplayBadge: $('externalReplayBadge'),
     historyBack: $('historyBack'), historyForward: $('historyForward'), tickSelect: $('tickSelect'),
@@ -116,8 +117,6 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     redraw: () => { state.dirtyReplayChart = true; }
   });
   window.__tapeReadingAutoTrendlines = () => autoTrendlines.debug();
-  const cumulativeRVOL = new CumulativeRVOL({ changed: () => { state.dirtyReplayChart = true; } });
-  window.addEventListener('pagehide', () => cumulativeRVOL.reset());
   const gexHistory = new GEXHistoryDialog({context:()=>({
     symbol:state.symbol,generation:state.streamGeneration||0,mode:state.status.mode,status:state.status,
     clockUS:serverNowUS(performance.now()),enabled:!state.pendingReplayReset&&!state.rewind.active,
@@ -166,7 +165,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   } });
   window.addEventListener('pagehide', () => dailyMapHistory.reset());
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { chartHistory.reset(); momentumHistory.reset(); cumulativeRVOL.reset(); gexOverlay.reset(); gexOverlayGeometry = null; }
+    if (document.hidden) { chartHistory.reset(); momentumHistory.reset(); gexOverlay.reset(); gexOverlayGeometry = null; }
     else state.dirtyReplayChart = true;
   });
   const DAY_MAP_CORNERS = ['', 'day-map-lower-left', 'day-map-lower-right', 'day-map-upper-right'];
@@ -270,9 +269,21 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   const replayContext = elements.replayChart.getContext('2d', { alpha: false, desynchronized: true });
   const dayContext = elements.dayContextCanvas.getContext('2d', { alpha: false, desynchronized: true });
   const dailyContext = elements.dailyChart.getContext('2d', { alpha: false, desynchronized: true });
-  const chartCrosshairs = new Map([elements.chart, elements.replayChart, elements.dailyChart, elements.rewindCanvas]
-    .map(canvas => [canvas, createChartCrosshair(canvas, formatPrice)]));
-  const clearCrosshairs = () => { for (const crosshair of chartCrosshairs.values()) crosshair.clear(); };
+  const drawingCanvases = [elements.chart, elements.replayChart, elements.dailyChart, elements.rewindCanvas];
+  const chartCrosshairs = new Map(drawingCanvases.map(canvas => [canvas, createChartCrosshair(canvas, formatPrice)]));
+  const chartTools = createChartTools(elements.workspace, drawingCanvases);
+  function updateChartGeometry(canvas, geometry) {
+    chartCrosshairs.get(canvas).update(geometry);
+    const identity = [state.symbol, state.status.mode];
+    if (geometry?.period === 'tick') identity.push(state.streamGeneration, geometry.tickSize);
+    chartTools.update(canvas, geometry, identity.join('|'));
+  }
+  function clearCrosshairs() {
+    for (const [canvas, crosshair] of chartCrosshairs) {
+      crosshair.clear();
+      chartTools.update(canvas, null, '');
+    }
+  }
 
   function serverDefaults(display, audioConfig) {
     return {
@@ -285,7 +296,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       showTape: display.show_tape !== false,
       showAbsorption: true,
       showMinuteVolume: true,
-      showCumulativeRVOL: false,
+      showBarRVOL: false,
       showGEXOverlay: false,
       showGexbotContext: true,
       gexbotScope: "both",
@@ -327,7 +338,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     result.audio.profileVersion = SOUND_PROFILE_VERSION;
     result.showAbsorption = result.showAbsorption !== false;
     result.showMinuteVolume = result.showMinuteVolume !== false;
-    result.showCumulativeRVOL = result.showCumulativeRVOL === true;
+    result.showBarRVOL = (saved.showBarRVOL ?? saved.showCumulativeRVOL) === true;
+    delete result.showCumulativeRVOL;
     result.showGEXOverlay = result.showGEXOverlay === true;
     result.showGexbotContext = result.showGexbotContext !== false;
     result.gexbotScope = Object.hasOwn(GexbotContext.scopes,result.gexbotScope) ? result.gexbotScope : "both";
@@ -565,7 +577,6 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       state.dirtyTape = true;
       setConnection(state.status);
       resetRVOLWarmup();
-      cumulativeRVOL.reset();
       if (symbolChanged) selectDayMap('daily');
       ensureDailyMapHistory();
       chartHistory.reset(); momentumHistory.reset();
@@ -629,7 +640,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
           updateReplayControls(state.replay);
         }
         setConnection(message.status);
-        if (recovered) { resetRVOLWarmup(); cumulativeRVOL.reset(); state.dailyHistoryRetryAt = 0; dailyMapHistory.reset(); }
+        if (recovered) { resetRVOLWarmup(); state.dailyHistoryRetryAt = 0; dailyMapHistory.reset(); }
         ensureRVOLWarmup();
         // Status heartbeats repeat an unchanged mode several times a minute.
         // The panel lifecycle already receives the authoritative clock through
@@ -916,7 +927,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   }
 
   function selectMarketChart(view) {
-    clearCrosshairs();
+    for (const canvas of [elements.replayChart, elements.dailyChart]) updateChartGeometry(canvas, null);
     state.marketChartView = view === 'daily' ? 'daily' : 'minute';
     const daily = state.marketChartView === 'daily';
     $('trendlinesButton').hidden = daily;
@@ -1075,7 +1086,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     target.layoutRolling(rollingTop, rollingBottom);
     target.layoutLower?.(priceTop, plotBottom - 2);
     if (width < 80 || height < 120 || !bars.length) {
-      chartCrosshairs.get(target.canvas).update(null);
+      updateChartGeometry(target.canvas, null);
       target.empty?.classList.toggle('hidden', bars.length > 0);
       target.setDirty(false);
       return;
@@ -1120,10 +1131,11 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     const priceY = (value) => priceBottom - (value - minimum) / (maximum - minimum) * (priceBottom - priceTop);
     const xAt = (index) => left + (index + 0.5) * step;
 
-    chartCrosshairs.get(target.canvas).update(showPrices ? {
+    updateChartGeometry(target.canvas, showPrices ? {
       width, height, left, right, top: priceTop, bottom: plotBottom - 20,
       priceBottom, minimum, maximum, step, count: visible.length,
-      timeAt: index => visible[index].time, period: 'tick'
+      timeAt: index => visible[index].time, keyAt: index => visible[index].firstSeq,
+      period: 'tick', tickSize: target.tickSize(), historyBars: state.minuteBars
     } : null);
 
     context.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -1245,7 +1257,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
 
   const liveChartTarget = {
     canvas: elements.chart, context, empty: elements.chartEmpty, background: '#0c0f13',
-    bars: () => state.bars, showTradingPosition: true,
+    bars: () => state.bars,
+    tickSize: () => state.settings?.tickSize, showTradingPosition: true,
     priceVisible: () => lowerTickVisible,
     layoutLower: (top, bottom) => positionRollingPanel($('lowerPanelSlot'), top, bottom),
     visibleBars: () => state.settings.visibleBars,
@@ -1270,6 +1283,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     context: elements.rewindCanvas.getContext('2d', { alpha: false, desynchronized: true }),
     empty: null, background: '#080a0d',
     bars: () => state.rewind.bars,
+    tickSize: () => state.rewind.tickSize,
     visibleBars: () => state.settings?.visibleBars || 360,
     getScale: () => state.rewind.scale,
     setScale: (value) => { state.rewind.scale = value; },
@@ -1580,7 +1594,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     replayContext.fillStyle = '#0c0f13';
     replayContext.fillRect(0, 0, width, height);
     if (width < 160 || height < 150 || !state.minuteBars.length) {
-      chartCrosshairs.get(elements.replayChart).update(null);
+      updateBarRVOLStatus('');
+      updateChartGeometry(elements.replayChart, null);
       elements.replayChartEmpty.classList.toggle('hidden', state.minuteBars.length > 0);
       state.dirtyReplayChart = false;
       return;
@@ -1593,7 +1608,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     const left = 7;
     const right = width - rightAxis;
     const { top:baseTop, volumeHeight, volumeBottom, volumeTop, priceBottom, rvolTop, rvolBottom } =
-      minutePaneLayout(height, state.settings.showMinuteVolume, state.settings.showCumulativeRVOL);
+      minutePaneLayout(height, state.settings.showMinuteVolume, state.settings.showBarRVOL);
     const top=baseTop+(state.settings.showGexbotContext?18:0);
     // Keep history controls beside the strike profile, including narrow windows.
     // The status can ellipsize; the history button and expiry selector stay usable.
@@ -1605,9 +1620,10 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     // The fixed-height inset must not spill out of a short price pane onto
     // either volume study. Normal/default-off layouts retain the existing map.
     elements.replayMarketPanel.classList.toggle('rvol-compact-price',
-      state.settings.showCumulativeRVOL && priceBottom < 260);
+      state.settings.showBarRVOL && priceBottom < 260);
     // Keep the inset above the study panes when the GEX controls add a row.
-    const gexInsetTop = width <= 460 ? 104 : 87;
+    const gexbotRowHeight = elements.replayMarketPanel.classList.contains('gexbot-visible') ? 18 : 0;
+    const gexInsetTop = (width <= 460 ? 104 : 87) + gexbotRowHeight;
     elements.replayMarketPanel.classList.toggle('gex-compact-price',
       priceBottom - gexInsetTop < 120 || right - left < 430);
     elements.dayContext.style.setProperty('--gex-map-max-height', `${Math.max(120, priceBottom - gexInsetTop - 8)}px`);
@@ -1642,10 +1658,10 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     state.minuteScale = updatePriceScale(state.minuteScale, minimum, maximum, visualNowMS());
     minimum = state.minuteScale.minimum; maximum = state.minuteScale.maximum;
     const priceY = (value) => priceBottom - (value - minimum) / (maximum - minimum) * (priceBottom - top);
-    chartCrosshairs.get(elements.replayChart).update({
+    updateChartGeometry(elements.replayChart, {
       width, height, left, right, top, bottom: height - 20, priceBottom,
       minimum, maximum, step, count: visible.length,
-      timeAt: index => visible[index].timeUS / 1000, period: 'minute'
+      timeAt: index => visible[index].timeUS / 1000, period: 'minute', historyBars: state.minuteBars
     });
 
     replayContext.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -1774,10 +1790,13 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         replayContext.fillText(dayVolumeLabel || '', dayVolumeLeft, volumeTop + 3);
       }
     }
-    if (state.settings.showCumulativeRVOL) {
-      drawCumulativeRVOL(replayContext, cumulativeRVOL, {
-        visible, xAt, bodyWidth, left, right, width, top: rvolTop, bottom: rvolBottom
+    if (state.settings.showBarRVOL && state.marketChartView === 'minute') {
+      const description = drawBarRVOL(replayContext, state.minuteBars, {
+        start, xAt, bodyWidth, left, right, width, top: rvolTop, bottom: rvolBottom
       });
+      updateBarRVOLStatus(description);
+    } else {
+      updateBarRVOLStatus('');
     }
 
     const labelIndexes = visible.length < 3 ? [0] : [0, Math.floor((visible.length - 1) / 2), visible.length - 1];
@@ -1972,7 +1991,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     dailyContext.fillRect(0, 0, width, height);
     const bars = state.dailyBars.slice(-90);
     if (width < 160 || height < 150 || !bars.length) {
-      chartCrosshairs.get(elements.dailyChart).update(null);
+      updateChartGeometry(elements.dailyChart, null);
       state.dirtyDailyChart = false;
       return;
     }
@@ -1999,7 +2018,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     const padding = Math.max((maximum - minimum) * .06, maximum * .0001, .01);
     minimum -= padding; maximum += padding;
     const yAt = (value) => bottom - (value - minimum) / (maximum - minimum) * (bottom - top);
-    chartCrosshairs.get(elements.dailyChart).update({
+    updateChartGeometry(elements.dailyChart, {
       width, height, left, right, top, bottom: height - 22, priceBottom: bottom,
       minimum, maximum, step, count: bars.length,
       timeAt: index => bars[index].timeUS / 1000, period: 'daily'
@@ -2257,6 +2276,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     workspace.classList.toggle('both-hidden', !showChart && !showTape);
     workspace.classList.toggle('chart-hidden', !showChart && showTape);
     workspace.classList.toggle('tape-hidden', showChart && !showTape);
+    chartTools.setLayout(showChart, showTape);
   }
 
   function applyLayout() {
@@ -2286,7 +2306,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     elements.showSize.checked = settings.showSize;
     elements.showAbsorption.checked = settings.showAbsorption;
     elements.showMinuteVolume.checked = settings.showMinuteVolume;
-    elements.showCumulativeRVOL.checked = settings.showCumulativeRVOL;
+    elements.showBarRVOL.checked = settings.showBarRVOL;
     elements.showDailyExtension.checked = settings.showDailyExtension;
     syncStudyControls();
     elements.masterVolume.value = settings.audio.masterVolume;
@@ -2334,7 +2354,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   }
 
   function bindControls() {
-    for (const [button, key] of [[elements.absorptionButton, 'showAbsorption'], [elements.volumeButton, 'showMinuteVolume'], [elements.cumulativeRVOLButton, 'showCumulativeRVOL'], [elements.gexOverlayButton, 'showGEXOverlay']]) {
+    for (const [button, key] of [[elements.absorptionButton, 'showAbsorption'], [elements.volumeButton, 'showMinuteVolume'], [elements.barRVOLButton, 'showBarRVOL'], [elements.gexOverlayButton, 'showGEXOverlay']]) {
       button.addEventListener('click', () => {
         if (!state.settings) return;
         state.settings[key] = !state.settings[key];
@@ -2478,7 +2498,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       state.settings.tapeRows = clampInt(elements.tapeRowCount.value, 10, 300, 90);
       commitSettings(false);
     });
-    for (const [element, key] of [[elements.showAbsorption, 'showAbsorption'], [elements.showChart, 'showChart'], [elements.showTape, 'showTape'], [elements.showSize, 'showSize'], [elements.showMinuteVolume, 'showMinuteVolume'], [elements.showCumulativeRVOL, 'showCumulativeRVOL'], [elements.showDailyExtension, 'showDailyExtension']]) {
+    for (const [element, key] of [[elements.showAbsorption, 'showAbsorption'], [elements.showChart, 'showChart'], [elements.showTape, 'showTape'], [elements.showSize, 'showSize'], [elements.showMinuteVolume, 'showMinuteVolume'], [elements.showBarRVOL, 'showBarRVOL'], [elements.showDailyExtension, 'showDailyExtension']]) {
       element.addEventListener('change', () => { state.settings[key] = element.checked; commitSettings(false); });
     }
     elements.tapeRateEnabled.addEventListener('change', async () => {
@@ -3122,7 +3142,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   let lastPaintMS = 0;
   function syncStudyControls() {
     if (!state.settings) return;
-    for (const [button, key, label] of [[elements.absorptionButton, 'showAbsorption', 'ABS'], [elements.volumeButton, 'showMinuteVolume', 'VOL'], [elements.cumulativeRVOLButton, 'showCumulativeRVOL', '5D RVOL'], [elements.gexOverlayButton, 'showGEXOverlay', 'GEX']]) {
+    if (!state.settings.showBarRVOL || !state.settings.showChart || state.marketChartView !== 'minute') updateBarRVOLStatus('');
+    for (const [button, key, label] of [[elements.absorptionButton, 'showAbsorption', 'ABS'], [elements.volumeButton, 'showMinuteVolume', 'VOL'], [elements.barRVOLButton, 'showBarRVOL', '1m RVOL'], [elements.gexOverlayButton, 'showGEXOverlay', 'GEX']]) {
       const enabled = state.settings[key];
       button.classList.toggle('active', enabled);
       button.setAttribute('aria-pressed', String(enabled));
@@ -3195,19 +3216,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       : view?.reason || 'Waiting for a complete chain snapshot';
   }
 
-  function syncCumulativeRVOL(now) {
-    const enabled = Boolean(state.settings?.showCumulativeRVOL && state.settings.showChart &&
-      state.marketChartEnabled && state.marketChartView === 'minute' && !state.rewind.active && !state.pendingReplayReset && !document.hidden);
-    cumulativeRVOL.sync({ enabled, symbol: state.symbol,
-      identity: `${state.status.mode}|${state.streamGeneration || 0}|${state.replay?.generation || 0}|${state.status.epoch || 0}`,
-      clockUS: serverNowUS(now) });
-    const result = cumulativeRVOL.result;
-    const latest = result?.points?.at(-1)?.ratio;
-    const text = !enabled ? '' : result?.status === 'ready' && Number.isFinite(latest)
-      ? `5-day cumulative RVOL ${latest.toFixed(2)} times, through ${formatTime(result.through_us / 1000).slice(0, 5)} ET. Five prior sessions: ${result.baseline_sessions.join(', ')}.`
-      : `5-day cumulative RVOL: ${result?.message || 'Loading history'}`;
-    if (elements.cumulativeRVOLStatus.textContent !== text) elements.cumulativeRVOLStatus.textContent = text;
-    elements.cumulativeRVOLButton.title = text || 'Experimental 5-day cumulative RVOL, in its own pane. Completed RTH minutes; five prior sessions from the selected provider.';
+  function updateBarRVOLStatus(text) {
+    if (elements.barRVOLStatus.textContent !== text) elements.barRVOLStatus.textContent = text;
   }
 
   function animationLoop(now) {
@@ -3241,7 +3251,6 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         state.dayCounterAvailable = dayCounterAvailable;
         state.dirtyReplayChart = true;
       }
-      syncCumulativeRVOL(now);
       updateLiveMetrics(now);
       state.lastMetricUpdate = now;
     }

@@ -3,7 +3,7 @@
 Two compact readouts sit under **LAST**, outside the chart. **Controls → Daily
 run / BB readouts** turns them on/off and remembers the choice. They are on
 by default. They use space inside the existing price cell; candle, volume and
-RVOL pane dimensions do not change. Experimental 5D RVOL remains off by default.
+RVOL pane dimensions do not change. The optional one-minute RVOL pane is off by default.
 
 | Readout | Meaning |
 | --- | --- |
