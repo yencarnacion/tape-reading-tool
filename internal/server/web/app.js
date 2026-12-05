@@ -1,3 +1,4 @@
+import { ExpectedMoveSource, drawOpening, openingText } from './expected-move.js';
 import { absorptionZonesAt, drawAbsorptionZones, absorptionTimeX, absorptionHit, absorptionDescription } from './absorption-overlay.js';
 import { providerDayVolume } from './day-volume.js';
 import { createChartCrosshair } from './chart-crosshair.js';
@@ -109,6 +110,22 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   // The live and replay panes read every panel through this source. Live Rewind
   // adds a second source over the same aggregation code, never a second copy.
   const liveSource = createStreamSource(state);
+  const expectedMove = new ExpectedMoveSource(() => {state.dirtyReplayChart=true;});
+  let showOpening = true;
+  try {showOpening = localStorage.getItem('tape.showOpeningMove') !== 'false';} catch {}
+  const moveDayET = new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
+  let moveMinute, moveDate = '';
+  const openingButton = $('expectedMoveButton');
+  function syncOpeningButton() {
+    openingButton.setAttribute('aria-pressed', String(showOpening));
+    openingButton.classList.toggle('active', showOpening);
+    $('openingMoveLegend').hidden = !showOpening;
+  }
+  syncOpeningButton();
+  openingButton.addEventListener('click', () => {
+    showOpening = !showOpening; try { localStorage.setItem('tape.showOpeningMove',String(showOpening)); } catch {}
+    syncOpeningButton();state.dirtyReplayChart = true;
+  });
   const momentumModel = new MomentumContextModel();
   const momentumView = new MomentumContextView($('momentumContext'), $('momentumDialog'));
   state.alertContext = null;
@@ -427,6 +444,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
           capabilities: {
             streamSource: () => liveSource,
             formatters: () => ({ size: formatSize, signedPercent: formatSignedPercent, signed: formatSigned, rate: formatRate, tickChange: formatTickChange, relativePace: formatRelativePace, price: formatPrice }),
+            getExpectedMove: () => expectedMove.value?.symbol === state.symbol ? expectedMove.value : null,
             currentSnapshot: () => ({ massiveOptionsEnabled:state.massiveOptionsEnabled, generation: state.streamGeneration || 0, symbol: state.symbol, mode: state.status?.mode || '', status: { ...state.status }, clockUS: serverNowUS(performance.now()), quote: { ...state.quote }, trades: state.trades.slice() }),
             getOptionsSnapshot: async ({ symbol, signal, afterMS }) => {
               const query = new URLSearchParams({symbol});
@@ -1725,6 +1743,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     drawReplayIndicator('sma9', '#ff4d5e', 2.2, 1);
     drawReplayIndicator('vwap', '#ffd447', 2.6, 1);
     replayContext.restore();
+    if (showOpening && !state.rewind.active) {
+      drawOpening(replayContext, expectedMove.value?.opening, visible, xAt, priceY, left, right, top, priceBottom);
+    }
     const currentVWAP = visibleIndicators.at(-1)?.vwap;
     const vwapLegend = document.querySelector('.legend-vwap');
     if (vwapLegend) {
@@ -3237,6 +3258,15 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       else if (state.rewind.dirty) drawRewindPane();
     }
     syncTrendlineVisibility();
+    const moveUS=serverNowUS(now);
+    const moveMode=Number.isFinite(state.renderNowMS)?'render':state.status?.mode;
+    if (moveMinute!==Math.floor(moveUS/6e7)) {
+      moveMinute=Math.floor(moveUS/6e7);moveDate=moveUS>0?moveDayET.format(new Date(moveUS/1000)):'';
+    }
+    expectedMove.sync(state.symbol,moveMode,[state.streamGeneration,state.replay?.generation,state.status?.epoch].join('/'),
+      moveDate,moveUS,!document.hidden && !state.pendingReplayReset && !state.rewind.active,now);
+    const moveLegend=$('openingMoveLegend'), moveLabel=openingText(expectedMove.value);
+    if (moveLegend.textContent!==moveLabel) moveLegend.textContent=moveLabel;
     syncGexbot(now);
     syncGEXOverlay(now);
     if (state.dirtyReplayChart && (state.status?.mode === 'replay' || state.marketChartEnabled) && state.settings?.showChart) drawReplayChart();

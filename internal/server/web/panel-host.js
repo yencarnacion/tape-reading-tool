@@ -7,6 +7,7 @@ const CAPABILITY_METHODS = Object.freeze({
   trades: ['currentSnapshot'],
   'completed-daily-rth-bars': ['getCompletedDailyBars'],
   'rth-session-context': ['getRTHSessionContext'],
+  'expected-move': ['getExpectedMove'],
   'options-snapshot': ['getOptionsSnapshot'],
   'options-flow': ['getOptionsFlow'],
   'options-gex': ['getGEXSnapshot','openGEXHistory'],

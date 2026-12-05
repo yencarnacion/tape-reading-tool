@@ -172,6 +172,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/forecast", s.handleForecast)
+	mux.HandleFunc("/api/panel-data/expected-move", s.handleExpectedMove)
 	mux.HandleFunc("/api/panel-data/options", s.handleOptions)
 	mux.HandleFunc("/api/panel-data/options-flow", s.handleOptionsFlow)
 	mux.HandleFunc("/api/panel-data/gexbot", s.handleGexbot)

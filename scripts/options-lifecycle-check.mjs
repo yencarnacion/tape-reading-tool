@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createOptionsView } from '../internal/server/web/options-volatility-panel.js';
 function node() {
- const children=new Map();return {textContent:'',title:'',dataset:{},hidden:false,children:[],
- querySelector(key){if(!children.has(key))children.set(key,node());return children.get(key);},
+ const children=new Map();return {textContent:'',title:'',dataset:{},classList:{toggle(){}},hidden:false,children:[],
+ setAttribute(){},querySelector(key){if(!children.has(key))children.set(key,node());return children.get(key);},
  replaceChildren(){this.children=[];},append(...nodes){this.children.push(...nodes);}};
 }
 globalThis.document={createElement:()=>node()};

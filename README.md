@@ -501,3 +501,5 @@ Hover for details, or hide the overlay with **ABS ON** or its Controls checkbox.
 These are Level 1 estimates, not confirmed icebergs or buy/sell instructions.
 The detector warms from recorded ticks on replay seeks and never uses future
 candles. See [the method, controls and validation](docs/ABSORPTION.md).
+
+**0DTE expected move.** Set `TAPE_MARKET_REGIME_URL` in the tape backend's `.env` to your Market Regime server's full market endpoint and restart. The one-minute chart’s **0DTE** button toggles the selected ticker’s fixed opening high and low. Dashed purple lines show the levels and arrows identify levels outside the visible price scale. **0DTE remaining** in the ADR panel shows the current dollar and percentage estimate, the implied price range and the New York quote time. This uses Ethan's Alpaca OPRA integration independently of the optional Massive IV panel. A historical opening budget limit affects only the opening range. Replay requests use the playback timestamp; an unrecorded remaining move is labeled. A disabled or unavailable integration leaves the rest of the tape operational.

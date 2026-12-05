@@ -1,3 +1,4 @@
+import { remainingText } from './expected-move.js';
 import { OPTIONS_MARKUP, createOptionsView } from './options-volatility-panel.js';
 import { PANEL_API_VERSION, PANEL_DATA_SCHEMA_VERSION } from './panel-api.js';
 import { applyEligibleTrades, calculateADR, calculateExtension, classifyRTH, displayNumber, extensionTone, marketParts, seedRTHContext } from './adr-rth-extension-model.js';
@@ -12,7 +13,7 @@ function markup(lookback, directionMode) {
       <span class="adr-history" hidden>--</span>
       <div class="adr-meter" aria-label="ADR extension reference scale"><i></i><b></b></div>
       <div class="adr-scale"><span>0.00</span><span>0.25</span><span>0.50</span><span>0.75</span><span>1.00</span><span>1.25+</span></div><small class="adr-reference">REFERENCE ONLY · 1.00 ADR IS NOT A REVERSAL SIGNAL</small>
-    </div></section>${OPTIONS_MARKUP}</div></div>`;
+    </div></section>${OPTIONS_MARKUP}</div><div class="expected-remaining"><strong>0DTE remaining</strong> <output>Waiting</output></div></div>`;
 }
 
 function timeET(timeUS) {
@@ -49,6 +50,8 @@ function createADRPanel({ root, host, settings }) {
   }
   function render() {
     if (!mounted) return;
+    const emNode=$('.expected-remaining output'), emText=remainingText(host.getExpectedMove?.());
+    if (emNode.textContent!==emText) emNode.textContent=emText;
     optionsInput.disabled=!optionsAllowed();
     optionsInput.checked=showOptionsContext && optionsAllowed();
     renderBasis();
@@ -133,6 +136,6 @@ function createADRPanel({ root, host, settings }) {
 export const adrRTHManifest = {
   id: 'adr-rth-extension', name: 'ADR + OPTIONS VOL', version: '1.3.0', panelApiVersion: PANEL_API_VERSION, dataSchemaVersion: PANEL_DATA_SCHEMA_VERSION,
   description: 'Current chart-eligible extension from the running regular-session low or high, normalized by completed-session ADR.',
-  supportedModes: ['live', 'massive', 'demo', 'replay', 'render'], requestedCapabilities: ['clock', 'trades', 'formatters', 'completed-daily-rth-bars', 'rth-session-context', 'options-snapshot', 'settings'],
+  supportedModes: ['live', 'massive', 'demo', 'replay', 'render'], requestedCapabilities: ['clock', 'trades', 'formatters', 'completed-daily-rth-bars', 'rth-session-context', 'options-snapshot', 'expected-move', 'settings'],
   defaultSettings: { lookbackSessions: 20, directionMode: 'low', showOptionsContext:true }, minimumWidth: 280, factory: createADRPanel
 };

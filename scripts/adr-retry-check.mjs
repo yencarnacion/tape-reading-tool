@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {adrRTHManifest} from '../internal/server/web/adr-rth-extension-panel.js';
 const settle=()=>new Promise(r=>setImmediate(r));
-function node(){const children=new Map();return{textContent:'',hidden:false,value:'',className:'',dataset:{},style:{setProperty(){}},classList:{toggle(){},remove(){}},addEventListener(){},replaceChildren(){},querySelector(k){if(!children.has(k))children.set(k,node());return children.get(k)}};}
+function node(){const children=new Map();return{textContent:'',hidden:false,value:'',className:'',dataset:{},style:{setProperty(){}},classList:{toggle(){},remove(){}},addEventListener(){},setAttribute(){},replaceChildren(){},querySelector(k){if(!children.has(k))children.set(k,node());return children.get(k)}};}
 const bars=Array.from({length:20},(_,i)=>({sessionDateET:`2026-09-${String(i+1).padStart(2,'0')}`,open:40,high:42,low:39,close:41,complete:true}));
 for(const firstStatus of ['insufficient','unavailable']){
  const root=node();let historyCalls=0,seedCalls=0;

@@ -1,6 +1,6 @@
 /* The core lends vertical space from the lower plugin to the active range/vol
    dashboard. All data and controls stay within that allocation. */
-.range-vol-panel { grid-template-rows:25px minmax(0,1fr); }
+.range-vol-panel { grid-template-rows:25px minmax(0,1fr) auto; }
 .range-vol-panel .adr-heading { padding:0 176px 0 8px; justify-content:flex-start; font-size:10px; }
 .range-vol-panel .adr-heading > strong { display:none; }
 .range-vol-panel .adr-controls { gap:9px; }
@@ -97,3 +97,6 @@
 .range-vol-panel .adr-options {width:12px;height:12px;min-height:12px;padding:0;margin:0;}
 
 .range-vol-panel .adr-heading .adr-options-label {font-size:9px;}
+
+.expected-remaining { padding:3px 7px; border-top:1px solid #354150; font-size:11px; line-height:1.3; }
+.expected-remaining strong, #openingMoveLegend { color:#c998ff; }

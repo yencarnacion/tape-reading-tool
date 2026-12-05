@@ -84,6 +84,7 @@
             <button id="dailyChartTab" type="button" aria-pressed="false">90 DAY</button>
             <button id="gexbotButton" type="button" aria-pressed="true" title="Gexbot expiry levels and classified delta flow">GB ON</button>
             <select id="gexbotScope" aria-label="Gexbot expiry scope"><option value="both">Near + next</option><option value="gex_zero">Nearest</option><option value="gex_one">Next</option><option value="gex_full">0–90D</option></select>
+            <button id="expectedMoveButton" type="button" aria-label="Opening 0DTE expected move range" title="Fixed opening 0DTE range" aria-pressed="true">0DTE</button>
             <button id="gexOverlayButton" type="button" aria-pressed="false" title="Estimated gamma exposure per strike. Amber − left / teal + right; calls+/puts− assumed. Hover a strike for details.">GEX OFF</button>
             <button id="absorptionButton" class="active" type="button" aria-label="Volume and volatility adjusted absorption zones" aria-pressed="true">ABS ON</button>
             <button id="trendlinesButton" class="active" type="button" aria-label="Automatic trendlines" aria-pressed="true">TRENDLINES ON</button>
@@ -100,6 +101,7 @@
           </div>
           <output id="barRVOLStatus" class="study-screen-reader" aria-live="off"></output>
           <div class="replay-chart-legend" aria-hidden="true">
+            <span id="openingMoveLegend">0DTE open</span>
             <span class="legend-vwap">VWAP 09:30</span>
             <span class="legend-sma9">SMA 9</span>
             <span class="legend-sma20">SMA 20</span>
