@@ -3258,8 +3258,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       else if (state.rewind.dirty) drawRewindPane();
     }
     syncTrendlineVisibility();
-    const moveUS=serverNowUS(now);
     const moveMode=Number.isFinite(state.renderNowMS)?'render':state.status?.mode;
+    const moveUS=moveMode==='live'||moveMode==='massive' ? Date.now()*1000 : serverNowUS(now);
     if (moveMinute!==Math.floor(moveUS/6e7)) {
       moveMinute=Math.floor(moveUS/6e7);moveDate=moveUS>0?moveDayET.format(new Date(moveUS/1000)):'';
     }

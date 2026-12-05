@@ -59,7 +59,10 @@ export function drawOpening(ctx,range,bars,xAt,yAt,left,right,top,bottom) {
   for (const [label,value] of [['EM high',range.high],['EM low',range.low]]) {
     const y = yAt(value);
     if (y<top || y>bottom) {
-      ctx.fillText((y<top?'↑ ':'↓ ')+label+' '+price(value),right-3,y<top?top+7:bottom-7);
+      let edge = y<top ? top+7 : bottom-7;
+      if (label==='EM low' && y<top && yAt(range.high)<top) edge+=13;
+      if (label==='EM high' && y>bottom && yAt(range.low)>bottom) edge-=13;
+      ctx.fillText((y<top?'↑ ':'↓ ')+label+' '+price(value),right-3,edge);
       continue;
     }
     ctx.beginPath();ctx.moveTo(start,y);ctx.lineTo(right,y);ctx.stroke();
