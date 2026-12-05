@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"tape-reading-tool/internal/marketcalendar"
 	"time"
 )
 
@@ -109,6 +110,11 @@ func MassiveIntradayFlags(conditions string, marketTime time.Time) uint8 {
 	et := marketTime.In(massiveMarketLocation)
 	minute := et.Hour()*60 + et.Minute()
 	extended := marketTime.UnixMilli() > 0 && ((minute >= 240 && minute < 570) || (minute >= 960 && minute < 1200))
+	day := marketcalendar.TradeDay(et)
+	if marketcalendar.HasOvernight(day) {
+		session := marketcalendar.EquitySession(day)
+		extended = session.Contains(et) && !marketcalendar.RegularSession(day).Contains(et)
+	}
 	return massiveTradeFlags(conditions, extended)
 }
 

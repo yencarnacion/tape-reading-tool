@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"tape-reading-tool/internal/marketcalendar"
 	"time"
 
 	"tape-reading-tool/internal/feed"
@@ -130,7 +131,7 @@ func (s *Server) handlePanelDailyBars(w http.ResponseWriter, r *http.Request) {
 	}
 	clock, mode, source, provider := s.panelClock()
 	location, _ := time.LoadLocation(s.cfg.App.Timezone)
-	clockLocal := clock.In(location)
+	clockLocal := marketcalendar.TradeDay(clock.In(location))
 	clockSession := time.Date(clockLocal.Year(), clockLocal.Month(), clockLocal.Day(), 0, 0, 0, 0, location)
 	if before.After(clockSession) { // an older replay may never ask beyond its own session
 		before = clockSession

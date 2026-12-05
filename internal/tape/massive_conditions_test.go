@@ -82,3 +82,20 @@ func TestLastPriceAllowsTimelyPremarketAndOddLots(t *testing.T) {
 		t.Fatal("display policy changed candle eligibility")
 	}
 }
+
+func TestConsolidatedOvernightFormT(t *testing.T) {
+	loc, _ := time.LoadLocation("America/New_York")
+	for _, c := range []struct {
+		at, conditions string
+		candle         bool
+	}{
+		{"2026-12-06 20:59", "12", false}, {"2026-12-06 21:00", "12", true},
+		{"2026-12-07 02:00", "12", true}, {"2026-12-07 02:00", "12,37", false},
+		{"2026-12-07 10:00", "12", false}, {"2026-12-11 21:00", "12", false},
+	} {
+		at, _ := time.ParseInLocation("2006-01-02 15:04", c.at, loc)
+		if got := UpdatesOpenClose(MassiveIntradayFlags(c.conditions, at)); got != c.candle {
+			t.Errorf("%s conditions %s: candle %t", c.at, c.conditions, got)
+		}
+	}
+}

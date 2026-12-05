@@ -1347,12 +1347,12 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     }
 
     const partsFor = (bar) => Object.fromEntries(ET_MINUTE_PARTS.formatToParts(new Date(bar.timeUS / 1000)).map((part) => [part.type, part.value]));
-    const latestParts = partsFor(latestBar);
-    const sessionDate = `${latestParts.year}-${latestParts.month}-${latestParts.day}`;
+    const session = EquitySession.marketSessionAt(latestBar.timeUS / 1000);
+    const sessionDate = session.day;
     const bars = state.minuteBars.filter((bar) => {
-      const parts = partsFor(bar);
-      bar._dayMapMinute = Number(parts.hour) * 60 + Number(parts.minute);
-      return `${parts.year}-${parts.month}-${parts.day}` === sessionDate && bar._dayMapMinute >= 4 * 60 && bar._dayMapMinute <= 20 * 60;
+      const point = EquitySession.marketSessionAt(bar.timeUS / 1000);
+      bar._dayMapMinute = point.sessionMinute;
+      return point.open && point.day === sessionDate;
     });
     if (!bars.length) {
       state.dirtyDayContext = false;
@@ -1374,8 +1374,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     const high = Math.max(...bars.map((bar) => Number(bar.high)));
     const low = Math.min(...bars.map((bar) => Number(bar.low)));
     const hasExtended = bars.some((bar) => bar._dayMapMinute < 570 || bar._dayMapMinute >= 960);
-    const startMinute = hasExtended ? 240 : 570;
-    const endMinute = hasExtended ? 1200 : 960;
+    const startMinute = hasExtended ? session.startMinute : 570;
+    const endMinute = hasExtended ? session.closeMinute : 960;
     const scaleLow = hasReference ? Math.min(low, reference) : low;
     const scaleHigh = hasReference ? Math.max(high, reference) : high;
     const pad = Math.max((scaleHigh - scaleLow) * .08, scaleHigh * .00008, .005);
@@ -1394,7 +1394,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
 
     elements.dayContext.classList.toggle('above', direction === 'above');
     elements.dayContext.classList.toggle('below', direction === 'below');
-    elements.dayContextSession.textContent = hasExtended ? '04:00–20:00 ET · XTD' : '09:30–16:00 ET';
+    elements.dayContextSession.textContent = hasExtended ? ((startMinute < 0 ? '21:00' : '04:00') + '–' + endMinute / 60 + ':00 ET') : '09:30–16:00 ET';
     elements.dayContextChange.textContent = hasReference ? `${change > 0 ? '+' : ''}${change.toFixed(2)}% ${referenceLabel}` : '--';
     elements.dayContextHigh.textContent = formatPrice(high);
     elements.dayContextLow.textContent = formatPrice(low);
@@ -1445,9 +1445,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     dayContext.font = '8px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     dayContext.textBaseline = 'bottom';
     dayContext.fillStyle = '#77818d';
-    dayContext.textAlign = 'left'; dayContext.fillText(hasExtended ? '04' : '09:30', left, height - 1);
+    dayContext.textAlign = 'left'; dayContext.fillText(hasExtended ? (startMinute < 0 ? '21' : '04') : '09:30', left, height - 1);
     dayContext.textAlign = 'center'; dayContext.fillText('12', left + (720 - startMinute) / (endMinute - startMinute) * (right - left), height - 1);
-    dayContext.textAlign = 'right'; dayContext.fillText(hasExtended ? '20' : '16', right, height - 1);
+    dayContext.textAlign = 'right'; dayContext.fillText(hasExtended ? String(endMinute / 60) : '16', right, height - 1);
     state.dirtyDayContext = false;
   }
 
@@ -1463,7 +1463,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   }
 
   function dailyMapSessionDate() {
-    return easternMinuteParts(serverNowUS(performance.now()))?.day || '';
+    return EquitySession.marketSessionAt(serverNowUS(performance.now()) / 1000).day;
   }
 
   function ensureDailyMapHistory() {
@@ -1478,17 +1478,17 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   function drawDailyMap(width, height) {
     elements.dayContextTitle.textContent = 'DAILY MAP';
     const latestMinute = state.minuteBars.at(-1);
-    const clockParts = easternMinuteParts(serverNowUS(performance.now()));
-    const latestParts = latestMinute ? easternMinuteParts(latestMinute.timeUS) : null;
+    const clockParts = EquitySession.marketSessionAt(serverNowUS(performance.now()) / 1000);
+    const latestParts = latestMinute ? EquitySession.marketSessionAt(latestMinute.timeUS / 1000) : null;
     let currentPrice = latestParts?.day === clockParts?.day ? Number(latestMinute.close) : NaN;
-    const phaseLabel = (minute) => minute >= 240 && minute < 570 ? 'PRE' : minute >= 960 ? 'POST' : 'LAST';
-    let priceLabel = Number.isFinite(currentPrice) ? phaseLabel(latestParts.minute) : 'CLOSE';
+    const phaseLabel = ({minute, overnight}) => overnight ? 'NIGHT' : minute >= 240 && minute < 570 ? 'PRE' : minute >= 960 ? 'POST' : 'LAST';
+    let priceLabel = Number.isFinite(currentPrice) ? phaseLabel(latestParts) : 'CLOSE';
     // On opening a quiet ticker there may be a quote before the first print.
     // Identify that estimate explicitly; a prior close is never labelled PRE.
     if (!(currentPrice > 0) && ['live', 'massive', 'demo'].includes(state.status.mode) &&
         state.quote.bid > 0 && state.quote.ask >= state.quote.bid) {
       currentPrice = (Number(state.quote.bid) + Number(state.quote.ask)) / 2;
-      priceLabel = `${phaseLabel(clockParts.minute)} MID`;
+      priceLabel = `${phaseLabel(clockParts)} MID`;
     }
     const model = dailyMapModel(state.dailyMap.bars, currentPrice);
     elements.dayContextSession.textContent = model

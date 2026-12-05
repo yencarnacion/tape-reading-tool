@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"tape-reading-tool/internal/config"
+	"tape-reading-tool/internal/marketcalendar"
 	"tape-reading-tool/internal/marketgateway"
 	"tape-reading-tool/internal/storage"
 	"tape-reading-tool/internal/tape"
@@ -273,7 +274,7 @@ func (f *Gateway) DailyBars(ctx context.Context, s string, end time.Time, limit 
 		return nil, fmt.Errorf("invalid daily history request")
 	}
 	loc, _ := time.LoadLocation("America/New_York")
-	et := end.In(loc)
+	et := marketcalendar.TradeDay(end.In(loc))
 	end = time.Date(et.Year(), et.Month(), et.Day(), 0, 0, 0, 0, loc)
 	key := s + "|" + end.Format("2006-01-02")
 	f.dailyMu.Lock()
