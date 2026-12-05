@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -76,6 +77,9 @@ func (c *Client) Request(ctx context.Context, path string) (*http.Response, erro
 	}
 	res, e := c.http.Do(req)
 	if e != nil {
+		if errors.Is(e, syscall.ECONNREFUSED) {
+			return nil, errors.New("market-data gateway refused the connection; start the configured gateway and check its address")
+		}
 		return nil, errors.New("market-data gateway unavailable or timed out")
 	}
 	if res.StatusCode != 200 {

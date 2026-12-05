@@ -49,6 +49,21 @@ func TestGatewayBoundary(t *testing.T) {
 		}
 	}
 }
+func TestStoppedGatewayReportsConnectionRefused(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	client, err := New(server.URL+"/api", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	var health any
+	err = client.Get(context.Background(), "/health", &health)
+	if err == nil || !strings.Contains(err.Error(), "start the configured gateway") {
+		t.Fatalf("expected a startup hint for a stopped gateway, got %v", err)
+	}
+}
+
 func TestRedirectDoesNotLeakToken(t *testing.T) {
 	var leaked atomic.Bool
 	dest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked.Store(true) }))

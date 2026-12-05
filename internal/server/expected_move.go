@@ -5,11 +5,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"tape-reading-tool/internal/feed"
+	"tape-reading-tool/internal/marketgateway"
 	"tape-reading-tool/internal/tape"
 )
 
@@ -32,7 +33,7 @@ type expectedMoveReply struct {
 	Remaining     *expectedRange `json:"remaining,omitempty"`
 }
 
-var expectedHTTP = &http.Client{Timeout: 18 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var expectedHTTP = &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func (s *Server) handleExpectedMove(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
@@ -53,17 +54,12 @@ func (s *Server) handleExpectedMove(w http.ResponseWriter, r *http.Request) {
 	}
 	generation := s.store.Generation(symbol)
 	answer := func(status string) { writeJSON(w, 200, expectedMoveReply{Symbol: symbol, Status: status}) }
-	base := os.Getenv("TAPE_MARKET_REGIME_URL")
-	if base == "" {
+	base := s.cfg.Massive.GatewayURL
+	if marketgateway.Validate(base) != nil {
 		answer("not_configured")
 		return
 	}
-	up, err := url.Parse(base)
-	if err != nil || up.Host == "" || (up.Scheme != "http" && up.Scheme != "https") || up.User != nil || up.RawQuery != "" || up.Fragment != "" {
-		answer("not_configured")
-		return
-	}
-	q := url.Values{"symbol": {symbol}, "view": {"expected-move"}}
+	q := url.Values{"symbol": {symbol}}
 	switch s.mode {
 	case "replay", "render":
 		reader, ok := s.feed.(*feed.Replay)
@@ -86,11 +82,14 @@ func (s *Server) handleExpectedMove(w http.ResponseWriter, r *http.Request) {
 		answer("offline")
 		return
 	}
-	up.RawQuery = q.Encode()
-	req, err := http.NewRequestWithContext(r.Context(), "GET", up.String(), nil)
+	endpoint := strings.TrimRight(base, "/") + "/expected-move?" + q.Encode()
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint, nil)
 	if err != nil {
 		answer("unavailable")
 		return
+	}
+	if token := s.cfg.Massive.GatewayToken; token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := expectedHTTP.Do(req)
 	if err != nil {

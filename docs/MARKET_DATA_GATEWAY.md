@@ -20,6 +20,8 @@ symbol switch; a 20-second silent stream is disconnected. The gateway feed is
 best effort, not a lossless/exactly-once recorder. Timestamps are source event
 times; heartbeat and retrieval times never establish price freshness.
 
+The optional `GET /expected-move?symbol=SPY` route serves the opening and remaining 0DTE ranges. Replay adds `as_of` in RFC3339 format. Configure the upstream on the gateway and restart it. Tape uses the stock gateway URL and bearer token for both modes. Stock streaming and chart history keep working when the expected-move source is unavailable.
+
 REST routes used:
 - `/rest/v2/snapshot/locale/us/markets/stocks/tickers/{symbol}`
 - `/rest/v2/aggs/ticker/{symbol}/range/1/minute/{from}/{to}`
