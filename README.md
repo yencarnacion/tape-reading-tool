@@ -491,6 +491,10 @@ These are descriptive, uncalibrated heuristics, not probabilities or entry instr
 
 Validation: `node scripts/momentum-context-check.mjs` and `CHROME=/path/to/chrome node scripts/momentum-context-browser-check.mjs`. The browser check uses synthetic local data and verifies the full dashboard at laptop sizes, text fit, available tape rows, dialog controls, ticker changes and replay cutoffs.
 
+### Five-minute range boxes
+
+On the **1 MIN** chart, **5m BOXES** groups candles into five-minute periods aligned to the clock (for example, 09:55 through 09:59 ET). The outline marks the five-minute high and low. The hollow left tick marks the open and the filled right tick marks the close. Both sit at their exact prices, with a light tint between them. Hover anywhere inside a box to thicken its border and see both prices in the chart legend. A rising period has a solid blue outline, a falling period has a dashed amber outline, and a flat period has a dotted gray outline. The current box grows with the tape in live and replay. The overlay starts enabled, and the chart remembers your choice.
+
 ### Spring and upthrust alerts
 
 The one-minute chart marks a possible spring with a **sky-blue ▲ below the candle** and a possible upthrust with an **orange ▼ above it**. Hover the arrow for the trigger price, reference level, reclaim time, activity and daily slopes. **SOUND ON** rings a single desk bell on the qualifying print. **SOUND OFF** keeps the arrows visible. Reloading or seeking restores markers silently.

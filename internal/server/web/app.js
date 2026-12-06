@@ -1,5 +1,6 @@
 import { ExpectedMoveSource, drawOpening, openingText } from './expected-move.js';
 import { drawReversals, reversalDescription, ringReversal } from './reversal-alerts.js';
+import { drawFiveMinuteBoxes, drawFiveMinuteMarks, fiveMinuteBoxAt } from './five-minute-boxes.js';
 import { absorptionZonesAt, drawAbsorptionZones, absorptionTimeX, absorptionHit, absorptionDescription } from './absorption-overlay.js';
 import { providerDayVolume } from './day-volume.js';
 import { createChartCrosshair } from './chart-crosshair.js';
@@ -52,6 +53,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     replayMarketPanel: $('replayMarketPanel'), replayChart: $('replayChartCanvas'), replayChartEmpty: $('replayChartEmpty'),
     dailyChart: $('dailyChartCanvas'), dailyChartEmpty: $('dailyChartEmpty'), minuteChartTab: $('minuteChartTab'), dailyChartTab: $('dailyChartTab'),
     absorptionButton: $('absorptionButton'), showAbsorption: $('showAbsorption'), volumeButton: $('volumeButton'), barRVOLButton: $('barRVOLButton'),
+    fiveMinuteBoxesButton: $('fiveMinuteBoxesButton'), showFiveMinuteBoxes: $('showFiveMinuteBoxes'),
+    fiveMinuteReadout: $('fiveMinuteReadout'),
     gexOverlayButton: $('gexOverlayButton'), gexOverlayScope: $('gexOverlayScope'),
     gexOverlayControls: $('gexOverlayControls'), gexOverlayStatus: $('gexOverlayStatus'),
     showMinuteVolume: $('showMinuteVolume'), showBarRVOL: $('showBarRVOL'), barRVOLStatus: $('barRVOLStatus'),
@@ -86,6 +89,14 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     replaySeekButton: $('replaySeekButton'), replayStatus: $('replayStatus'), replayStop: $('replayStop'),
     replayPause: $('replayPause'), replayStartButton: $('replayStartButton')
   };
+
+  const minuteStudyButtons = [
+    [elements.fiveMinuteBoxesButton, 'showFiveMinuteBoxes', '5m BOXES'],
+    [elements.absorptionButton, 'showAbsorption', 'ABS'],
+    [elements.volumeButton, 'showMinuteVolume', 'VOL'],
+    [elements.barRVOLButton, 'showBarRVOL', '1m RVOL'],
+    [elements.gexOverlayButton, 'showGEXOverlay', 'GEX']
+  ];
 
   const state = {
     reversals: [], reversalGeometry: [], absorption: null, absorptionGeometry: [], symbol: 'AAPL', trades: [], bars: [], lastPriceTrade: null, quote: {}, history: [], status: {},
@@ -154,7 +165,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   $('gexbotScope').onchange=()=>{state.settings.gexbotScope=$('gexbotScope').value;saveSettings();state.dirtyReplayChart=true;};
   window.__tapeReadingGexbot=()=>({view:gexbotView,geometry:gexbotGeometry,reply:gexbot.reply});
   window.addEventListener('pagehide',()=>gexbot.reset());
-  let gexOverlayGeometry = null, gexHoverPoint = null, gexDrawnResult = null;
+  let gexOverlayGeometry = null, minuteHoverPoint = null, gexDrawnResult = null;
+  let fiveMinuteBoxes = [], highlightedBox = null;
   window.addEventListener('pagehide', () => { gexOverlay.reset(); gexOverlayGeometry = null; });
   window.__tapeReadingGEXOverlay = () => ({ ...gexOverlay.debug(),
     enabled: state.settings?.showGEXOverlay === true, status: gexOverlay.view?.status,
@@ -314,6 +326,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       showChart: display.show_chart !== false,
       showTape: display.show_tape !== false,
       showAbsorption: true,
+      showFiveMinuteBoxes: true,
       showMinuteVolume: true,
       showBarRVOL: false,
       showGEXOverlay: false,
@@ -356,6 +369,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     }
     result.audio.profileVersion = SOUND_PROFILE_VERSION;
     result.showAbsorption = result.showAbsorption !== false;
+    result.showFiveMinuteBoxes = result.showFiveMinuteBoxes !== false;
     result.showMinuteVolume = result.showMinuteVolume !== false;
     result.showBarRVOL = (saved.showBarRVOL ?? saved.showCumulativeRVOL) === true;
     delete result.showCumulativeRVOL;
@@ -1630,6 +1644,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     replayContext.fillStyle = '#0c0f13';
     replayContext.fillRect(0, 0, width, height);
     if (width < 160 || height < 150 || !state.minuteBars.length) {
+      fiveMinuteBoxes = [];
+      highlightedBox = null;
+      elements.fiveMinuteReadout.hidden = true;
       updateBarRVOLStatus('');
       updateChartGeometry(elements.replayChart, null);
       elements.replayChartEmpty.classList.toggle('hidden', state.minuteBars.length > 0);
@@ -1711,6 +1728,17 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       replayContext.fillStyle = '#8d96a2';
       replayContext.textAlign = 'left';
       replayContext.fillText(formatAxisPrice(price), right + 5, y);
+    }
+
+    const boxPlot = { start, xAt, step, priceY, left, right, top, bottom: priceBottom };
+    fiveMinuteBoxes = state.settings.showFiveMinuteBoxes && !state.pendingReplayReset
+      ? drawFiveMinuteBoxes(replayContext, state.minuteBars, boxPlot) : [];
+    highlightedBox = fiveMinuteBoxAt(fiveMinuteBoxes, minuteHoverPoint);
+    elements.fiveMinuteReadout.hidden = !highlightedBox;
+    if (highlightedBox) {
+      const { open, close } = highlightedBox.range;
+      const text = `5m  ○ Open ${formatPrice(open)}  ● Close ${formatPrice(close)}`;
+      if (elements.fiveMinuteReadout.textContent !== text) elements.fiveMinuteReadout.textContent = text;
     }
 
     state.absorptionGeometry = state.settings.showAbsorption && !state.pendingReplayReset
@@ -1861,6 +1889,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     replayContext.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     replayContext.fillText(formatPrice(last.close), right + 4, currentY);
     drawCurrentXtraBadges(xtraLevels, priceY, last.close, right, rightAxis, currentY);
+    if (fiveMinuteBoxes.length) drawFiveMinuteMarks(replayContext, fiveMinuteBoxes, highlightedBox, boxPlot);
     if (!state.pendingReplayReset) state.reversalGeometry = drawReversals(replayContext,
       state.reversals, visible, xAt, priceY, top, priceBottom);
     updateGEXHover();
@@ -2346,6 +2375,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     elements.showTape.checked = settings.showTape;
     elements.showSize.checked = settings.showSize;
     elements.showAbsorption.checked = settings.showAbsorption;
+    elements.showFiveMinuteBoxes.checked = settings.showFiveMinuteBoxes;
     elements.showMinuteVolume.checked = settings.showMinuteVolume;
     elements.showBarRVOL.checked = settings.showBarRVOL;
     elements.showDailyExtension.checked = settings.showDailyExtension;
@@ -2395,7 +2425,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   }
 
   function bindControls() {
-    for (const [button, key] of [[elements.absorptionButton, 'showAbsorption'], [elements.volumeButton, 'showMinuteVolume'], [elements.barRVOLButton, 'showBarRVOL'], [elements.gexOverlayButton, 'showGEXOverlay']]) {
+    for (const [button, key] of minuteStudyButtons) {
       button.addEventListener('click', () => {
         if (!state.settings) return;
         state.settings[key] = !state.settings[key];
@@ -2411,10 +2441,20 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     });
     elements.replayChart.addEventListener('pointermove', event => {
       const rect = elements.replayChart.getBoundingClientRect();
-      gexHoverPoint = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      minuteHoverPoint = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      // Motion within one box only moves the crosshair. Repaint the candles
+      // when the highlight changes, even when the replay is paused.
+      if (fiveMinuteBoxAt(fiveMinuteBoxes, minuteHoverPoint) !== highlightedBox) state.dirtyReplayChart = true;
       updateGEXHover();
     });
-    elements.replayChart.addEventListener('pointerleave', () => { gexHoverPoint = null; elements.replayChart.title = ''; });
+    function clearMinuteHover() {
+      minuteHoverPoint = null;
+      elements.replayChart.title = '';
+      if (highlightedBox) state.dirtyReplayChart = true;
+    }
+    elements.replayChart.addEventListener('pointerleave', clearMinuteHover);
+    elements.replayChart.addEventListener('pointercancel', clearMinuteHover);
+    window.addEventListener('blur', clearMinuteHover);
     const moveDayMap = (event) => {
       if (event.target.closest('.day-context-modes')) return;
       elements.dayContext.classList.remove(...DAY_MAP_CORNERS.filter(Boolean));
@@ -2539,7 +2579,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       state.settings.tapeRows = clampInt(elements.tapeRowCount.value, 10, 300, 90);
       commitSettings(false);
     });
-    for (const [element, key] of [[elements.showAbsorption, 'showAbsorption'], [elements.showChart, 'showChart'], [elements.showTape, 'showTape'], [elements.showSize, 'showSize'], [elements.showMinuteVolume, 'showMinuteVolume'], [elements.showBarRVOL, 'showBarRVOL'], [elements.showDailyExtension, 'showDailyExtension']]) {
+    for (const [element, key] of [[elements.showAbsorption, 'showAbsorption'], [elements.showFiveMinuteBoxes, 'showFiveMinuteBoxes'], [elements.showChart, 'showChart'], [elements.showTape, 'showTape'], [elements.showSize, 'showSize'], [elements.showMinuteVolume, 'showMinuteVolume'], [elements.showBarRVOL, 'showBarRVOL'], [elements.showDailyExtension, 'showDailyExtension']]) {
       element.addEventListener('change', () => { state.settings[key] = element.checked; commitSettings(false); });
     }
     elements.tapeRateEnabled.addEventListener('change', async () => {
@@ -3184,7 +3224,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   function syncStudyControls() {
     if (!state.settings) return;
     if (!state.settings.showBarRVOL || !state.settings.showChart || state.marketChartView !== 'minute') updateBarRVOLStatus('');
-    for (const [button, key, label] of [[elements.absorptionButton, 'showAbsorption', 'ABS'], [elements.volumeButton, 'showMinuteVolume', 'VOL'], [elements.barRVOLButton, 'showBarRVOL', '1m RVOL'], [elements.gexOverlayButton, 'showGEXOverlay', 'GEX']]) {
+    for (const [button, key, label] of minuteStudyButtons) {
       const enabled = state.settings[key];
       button.classList.toggle('active', enabled);
       button.setAttribute('aria-pressed', String(enabled));
@@ -3205,13 +3245,13 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     zones: absorptionZonesAt(state.absorption, serverNowUS(performance.now())), geometry: state.absorptionGeometry });
 
   function updateGEXHover() {
-    const marker = gexHoverPoint && state.reversalGeometry.findLast(({x,y}) =>
-      Math.abs(gexHoverPoint.x-x) <= 6 && Math.abs(gexHoverPoint.y-y) <= 6);
+    const marker = minuteHoverPoint && state.reversalGeometry.findLast(({x,y}) =>
+      Math.abs(minuteHoverPoint.x-x) <= 6 && Math.abs(minuteHoverPoint.y-y) <= 6);
     if (marker) { elements.replayChart.title = reversalDescription(marker.alert); return; }
-    const row = gexHoverPoint && gexOverlayHit(gexOverlayGeometry, gexHoverPoint.x, gexHoverPoint.y);
+    const row = minuteHoverPoint && gexOverlayHit(gexOverlayGeometry, minuteHoverPoint.x, minuteHoverPoint.y);
     elements.replayChart.title = row && gexOverlay.view?.usable
       ? gexOverlayDescription(row, gexOverlay.result)
-      : (() => { const gb = gexHoverPoint && gexbotGeometry.find(l=>gexHoverPoint.x>=l.x && gexHoverPoint.x<=l.x+l.width && Math.abs(gexHoverPoint.y-l.y)<14);if(gb)return gb.description; const zone = gexHoverPoint && absorptionHit(state.absorptionGeometry, gexHoverPoint.x, gexHoverPoint.y); return zone ? absorptionDescription(zone) : ''; })();
+      : (() => { const gb = minuteHoverPoint && gexbotGeometry.find(l=>minuteHoverPoint.x>=l.x && minuteHoverPoint.x<=l.x+l.width && Math.abs(minuteHoverPoint.y-l.y)<14);if(gb)return gb.description; const zone = minuteHoverPoint && absorptionHit(state.absorptionGeometry, minuteHoverPoint.x, minuteHoverPoint.y); return zone ? absorptionDescription(zone) : ''; })();
   }
 
   function updateGEXStatusText(shown) {

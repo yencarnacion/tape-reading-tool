@@ -82,6 +82,7 @@
           <nav class="market-chart-tabs" aria-label="Market chart controls">
             <button id="minuteChartTab" class="active" type="button" aria-pressed="true">1 MIN</button>
             <button id="dailyChartTab" type="button" aria-pressed="false">90 DAY</button>
+            <button id="fiveMinuteBoxesButton" class="active" type="button" aria-label="Five-minute range boxes" aria-pressed="true" title="5-minute high–low range. ○ Left tick marks the open. ● Right tick marks the close. Hover inside a box to highlight it and read both prices. Solid blue rises, dashed amber falls, dotted gray is flat.">5m BOXES ON</button>
             <button id="gexbotButton" type="button" aria-pressed="true" title="Gexbot expiry levels and classified delta flow">GB ON</button>
             <select id="gexbotScope" aria-label="Gexbot expiry scope"><option value="both">Near + next</option><option value="gex_zero">Nearest</option><option value="gex_one">Next</option><option value="gex_full">0–90D</option></select>
             <button id="expectedMoveButton" type="button" aria-label="Opening 0DTE expected move range" title="Fixed opening 0DTE range" aria-pressed="true">0DTE</button>
@@ -101,6 +102,7 @@
           </div>
           <output id="barRVOLStatus" class="study-screen-reader" aria-live="off"></output>
           <div class="replay-chart-legend" aria-hidden="true">
+            <strong id="fiveMinuteReadout" hidden></strong>
             <span id="reversalStatus"></span>
             <span id="openingMoveLegend">0DTE open</span>
             <span class="legend-vwap">VWAP 09:30</span>
@@ -253,6 +255,7 @@
         <label class="switch-row"><span>Chart</span><input id="showChart" type="checkbox"><i></i></label>
         <label class="switch-row"><span>Daily run / BB readouts</span><input id="showDailyExtension" type="checkbox"><i></i></label>
         <label class="switch-row"><span>Absorption zones (Level 1 estimate)</span><input id="showAbsorption" type="checkbox"><i></i></label>
+        <label class="switch-row"><span>5-minute range boxes</span><input id="showFiveMinuteBoxes" type="checkbox"><i></i></label>
         <label class="switch-row"><span>1-minute volume pane</span><input id="showMinuteVolume" type="checkbox"><i></i></label>
         <label class="switch-row"><span>1-minute relative volume (20 bars)</span><input id="showBarRVOL" type="checkbox"><i></i></label>
         <p class="control-note">Each column compares its one-minute candle’s volume with the average of the latest 20 candles, including that candle. Red is below 0.8×. Blue brightens at 1.25× and 4×.</p>
