@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -10,20 +11,22 @@ import (
 
 	"gopkg.in/yaml.v3"
 	"tape-reading-tool/internal/marketgateway"
+	"tape-reading-tool/internal/tape"
 )
 
 type Config struct {
-	MarketDataProvider string               `yaml:"market_data_provider" json:"market_data_provider"`
-	App                AppConfig            `yaml:"app" json:"app"`
-	IBKR               IBKRConfig           `yaml:"ibkr" json:"ibkr"`
-	Tape               TapeConfig           `yaml:"tape" json:"tape"`
-	Display            DisplayConfig        `yaml:"display" json:"display"`
-	Audio              AudioConfig          `yaml:"audio" json:"audio"`
-	Storage            StorageConfig        `yaml:"storage" json:"storage"`
-	Replay             ReplayConfig         `yaml:"replay" json:"replay"`
-	Rewind             RewindConfig         `yaml:"rewind" json:"rewind"`
-	Massive            MassiveConfig        `yaml:"massive" json:"massive"`
-	ExternalReplay     ExternalReplayConfig `yaml:"external_replay" json:"external_replay"`
+	Reversals          tape.ReversalSettings `yaml:"reversals" json:"reversals"`
+	MarketDataProvider string                `yaml:"market_data_provider" json:"market_data_provider"`
+	App                AppConfig             `yaml:"app" json:"app"`
+	IBKR               IBKRConfig            `yaml:"ibkr" json:"ibkr"`
+	Tape               TapeConfig            `yaml:"tape" json:"tape"`
+	Display            DisplayConfig         `yaml:"display" json:"display"`
+	Audio              AudioConfig           `yaml:"audio" json:"audio"`
+	Storage            StorageConfig         `yaml:"storage" json:"storage"`
+	Replay             ReplayConfig          `yaml:"replay" json:"replay"`
+	Rewind             RewindConfig          `yaml:"rewind" json:"rewind"`
+	Massive            MassiveConfig         `yaml:"massive" json:"massive"`
+	ExternalReplay     ExternalReplayConfig  `yaml:"external_replay" json:"external_replay"`
 }
 
 type AppConfig struct {
@@ -128,6 +131,7 @@ type MassiveConfig struct {
 
 func Defaults() Config {
 	return Config{
+		Reversals:          tape.DefaultReversalSettings(),
 		MarketDataProvider: "ibkr",
 		App:                AppConfig{Name: "tape-reading-tool", Addr: ":8097", Timezone: "America/New_York"},
 		IBKR: IBKRConfig{
@@ -184,6 +188,11 @@ func Load(path string) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	for _, v := range []float64{c.Reversals.ActivityMultiple, c.Reversals.StallSpreads, c.Reversals.ReclaimSeconds} {
+		if v <= 0 || math.IsInf(v, 0) || math.IsNaN(v) {
+			return errors.New("reversal thresholds must be finite positive numbers")
+		}
+	}
 	if c.MarketDataProvider != "ibkr" && c.MarketDataProvider != "massive" {
 		return errors.New("market_data_provider must be ibkr or massive")
 	}

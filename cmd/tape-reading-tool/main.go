@@ -219,7 +219,7 @@ func run() error {
 	go source.Run(ctx)
 
 	fmt.Printf("%s %s: http://localhost%s\n", cfg.App.Name, mode, displayAddr(cfg.App.Addr))
-	chartMode := mode == "live" || mode == "demo"
+	chartMode := mode == "live" || mode == "massive" || mode == "demo"
 	xtra := (chartMode || mode == "replay" || mode == "render") && *xtraFlag
 	appServer := server.New(cfg, store, source, chartMode && (*chartFlag || xtra), xtra)
 	appServer.SetMode(mode)

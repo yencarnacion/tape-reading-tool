@@ -73,7 +73,11 @@ func (f *IBKR) SessionMinuteBars(ctx context.Context, symbol string, end time.Ti
 // DailyBars returns completed regular-session daily candles for longer-term
 // context without creating a streaming subscription.
 func (f *IBKR) DailyBars(ctx context.Context, symbol string, endExclusive time.Time, limit int) ([]storage.MinuteBar, error) {
-	return f.historicalBars(ctx, symbol, endExclusive.UTC(), limit, "6 M", "1 day", true)
+	duration := "6 M"
+	if limit > 125 {
+		duration = "1 Y"
+	}
+	return f.historicalBars(ctx, symbol, endExclusive.UTC(), limit, duration, "1 day", true)
 }
 
 func (f *IBKR) historicalBars(ctx context.Context, symbol string, endExclusive time.Time, limit int, duration, barSize string, useRTH bool) ([]storage.MinuteBar, error) {

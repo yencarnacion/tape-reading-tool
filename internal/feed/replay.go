@@ -91,11 +91,15 @@ func (r *Replay) Cue(ctx context.Context, request ReplayRequest, warmupUS, targe
 	defer rows.Close()
 	cursor := replayCursor{}
 	rowCount := 0
+	inputs := r.reversalReader(request)
 	for rows.Next() {
 		event, scanErr := storage.ScanEvent(rows)
 		if scanErr != nil {
 			r.abortCue(generation, "cue read failed: "+scanErr.Error())
 			return CueReport{}, scanErr
+		}
+		if update := inputs(ctx, event.EventUS); update != nil {
+			stage.SetReversalInputs(*update)
 		}
 		r.applyEventTo(stage, event)
 		cursor = replayCursor{eventUS: event.EventUS, kind: event.Kind, id: event.ID, valid: true}
@@ -208,9 +212,21 @@ type replayCursor struct {
 	valid   bool
 }
 
+// Each reader owns its own cursor, including concurrent or superseded cues.
+type ReversalReader func(context.Context, int64) *tape.ReversalUpdate
+
+func (r *Replay) reversalReader(req ReplayRequest) ReversalReader {
+	if r.ReversalInputs != nil {
+		return r.ReversalInputs(req)
+	}
+	return func(context.Context, int64) *tape.ReversalUpdate { return nil }
+}
+
 type Replay struct {
-	database *storage.Database
-	store    *tape.Store
+	ReversalInputs  func(ReplayRequest) ReversalReader
+	renderReversals ReversalReader
+	database        *storage.Database
+	store           *tape.Store
 
 	mu         sync.RWMutex
 	state      ReplayState
@@ -367,6 +383,7 @@ func (r *Replay) PrepareRender(request ReplayRequest, warmupUS int64) error {
 	r.generation++
 	r.request = request
 	r.renderEvents = events
+	r.renderReversals = r.reversalReader(request)
 	r.renderIndex = 0
 	r.cursor = replayCursor{}
 	r.resumeUS = request.StartUS
@@ -402,6 +419,9 @@ func (r *Replay) StepRender(targetUS int64) (uint64, error) {
 	}
 	for r.renderIndex < len(r.renderEvents) && r.renderEvents[r.renderIndex].EventUS <= targetUS {
 		event := r.renderEvents[r.renderIndex]
+		if u := r.renderReversals(context.Background(), event.EventUS); u != nil {
+			r.store.SetReversalInputs(r.request.Symbol, *u)
+		}
 		r.applyEvent(r.request, event)
 		r.cursor = replayCursor{eventUS: event.EventUS, kind: event.Kind, id: event.ID, valid: true}
 		r.renderIndex++
@@ -584,6 +604,7 @@ func (r *Replay) play(ctx context.Context, generation uint64, request ReplayRequ
 		return
 	}
 	defer rows.Close()
+	inputs := r.reversalReader(request)
 	var baseEventUS int64
 	var baseWall time.Time
 	for rows.Next() {
@@ -595,6 +616,7 @@ func (r *Replay) play(ctx context.Context, generation uint64, request ReplayRequ
 		if cursor.valid && compareEvent(event, cursor) <= 0 {
 			continue
 		}
+		update := inputs(ctx, event.EventUS)
 		if baseEventUS == 0 {
 			baseEventUS = event.EventUS
 			baseWall = time.Now()
@@ -603,7 +625,7 @@ func (r *Replay) play(ctx context.Context, generation uint64, request ReplayRequ
 		if err := waitUntil(ctx, due); err != nil {
 			return
 		}
-		if !r.applyCurrent(generation, request, event) {
+		if !r.applyCurrent(generation, request, event, update) {
 			return
 		}
 	}
@@ -614,11 +636,14 @@ func (r *Replay) play(ctx context.Context, generation uint64, request ReplayRequ
 	r.finish(generation, "complete", "replay complete")
 }
 
-func (r *Replay) applyCurrent(generation uint64, request ReplayRequest, event storage.Event) bool {
+func (r *Replay) applyCurrent(generation uint64, request ReplayRequest, event storage.Event, update *tape.ReversalUpdate) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if generation != r.generation {
 		return false
+	}
+	if update != nil {
+		r.store.SetReversalInputs(request.Symbol, *update)
 	}
 	r.applyEvent(request, event)
 	r.cursor = replayCursor{eventUS: event.EventUS, kind: event.Kind, id: event.ID, valid: true}
@@ -716,10 +741,14 @@ func (r *Replay) absorptionWarmup(ctx context.Context, request ReplayRequest, be
 		return nil, err
 	}
 	defer rows.Close()
+	inputs := r.reversalReader(request)
 	for rows.Next() {
 		event, err := storage.ScanEvent(rows)
 		if err != nil {
 			return nil, err
+		}
+		if update := inputs(ctx, event.EventUS); update != nil {
+			stage.SetReversalInputs(*update)
 		}
 		r.applyEventTo(stage, event)
 	}

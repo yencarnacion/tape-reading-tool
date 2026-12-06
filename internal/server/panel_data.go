@@ -257,12 +257,15 @@ func demoDailyBars(before time.Time, limit int, location *time.Location) []panel
 
 func (s *Server) localCompletedDailyBars(ctx context.Context, symbol, source, provider string, before time.Time, limit int, location *time.Location) ([]panelDailyBar, error) {
 	result := make([]panelDailyBar, 0, limit)
-	for day, checked := before.AddDate(0, 0, -1), 0; len(result) < limit && checked < 180; day, checked = day.AddDate(0, 0, -1), checked+1 {
+	for day, checked := before.AddDate(0, 0, -1), 0; len(result) < limit && checked < max(180, 2*limit); day, checked = day.AddDate(0, 0, -1), checked+1 {
 		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
 			continue
 		}
 		start := time.Date(day.Year(), day.Month(), day.Day(), 9, 30, 0, 0, location)
-		end := time.Date(day.Year(), day.Month(), day.Day(), 16, 0, 0, 0, location)
+		end := marketcalendar.RegularSession(day).Close
+		if end.IsZero() {
+			continue
+		}
 		covered, err := s.recorder.HasCoverage(ctx, symbol, provider, "trades", start.UnixMicro(), end.UnixMicro()-1)
 		if err != nil {
 			return nil, err

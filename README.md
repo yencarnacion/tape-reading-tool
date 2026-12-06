@@ -351,8 +351,8 @@ Gateway farm-status messages are printed as `IBKR notice`; request and entitleme
 - Enter a ticker and press `Enter` or `GO`. The input selects its full contents on focus for quick replacement.
 - Use the arrow buttons and recent-ticker dropdown to revisit symbols.
 - Select the tick count from the toolbar. `CUSTOM` opens the controls panel.
-- Use `CONTROLS` to change visible bars, tape rows, pane visibility, size visibility, and every sound parameter. `Master` controls the existing print cues; `Tape speed sound` has its own mute and volume controls; `Small prints` sets an audible floor for isolated, low-size trades.
-- Press `SOUND START` once to satisfy the browser's audio gesture requirement. The same control then mutes/unmutes the existing print cues; the tape-speed background remains independent in `CONTROLS`.
+- Use `CONTROLS` to change visible bars, tape rows, pane visibility, size visibility, and every sound parameter. `Master` sets the volume of print cues and the reversal bell. `Tape speed sound` sets the background volume. `Small prints` sets an audible floor for isolated, low-size trades.
+- Press `SOUND START` once to satisfy the browser's audio gesture requirement. The same button switches print cues, the reversal bell, and the enabled tape-speed background on or off together.
 - Press `/` while outside an input to focus the ticker field.
 - Press `←` to rewind the last five seconds into their own pane. See [Live Rewind](#live-rewind).
 
@@ -490,6 +490,17 @@ A compact readout above time and sales shows **C/AVG**, explicit **BUY / SELL** 
 These are descriptive, uncalibrated heuristics, not probabilities or entry instructions. News, sentiment, catalyst quality, float rotation, and forced liquidation are unchecked. Replay calculations exclude later sessions and developing candles from completed-turn evidence. Live Rewind keeps the strip on the main live tape; it does not present these readings as rewound data.
 
 Validation: `node scripts/momentum-context-check.mjs` and `CHROME=/path/to/chrome node scripts/momentum-context-browser-check.mjs`. The browser check uses synthetic local data and verifies the full dashboard at laptop sizes, text fit, available tape rows, dialog controls, ticker changes and replay cutoffs.
+
+### Spring and upthrust alerts
+
+The one-minute chart marks a possible spring with a **sky-blue ▲ below the candle** and a possible upthrust with an **orange ▼ above it**. Hover the arrow for the trigger price, reference level, reclaim time, activity and daily slopes. **SOUND ON** rings a single desk bell on the qualifying print. **SOUND OFF** keeps the arrows visible. Reloading or seeking restores markers silently.
+
+Use `./go.sh live -chart` or the regular replay controls. In `config.yaml`, the `reversals` section sets `activity_multiple` (1.5), `stall_spreads` (1) and `reclaim_seconds` (12). Restart the tool and replay the same interval to compare thresholds. Both directions use receipt-time trades and fresh two-sided quotes. Historical IBKR ticks have one-second timestamp resolution.
+
+- The slope of the last three completed daily closes selects the direction. A slope smaller in magnitude than 5% of the 14-session ATR is flat, in which case the five-day slope decides. Two flat slopes suppress alerts. Replay uses the daily baseline saved with a live recording or prior completed sessions in the prepared database. The chart shows when more daily history is needed.
+- Each visit freezes a reference. Confirmed one-minute swings take priority, followed by session levels, classic pivots through S2/R2, Gexbot near/next concentrations, and daily SMAs 9, 20 and 200 when available. The opening range uses 09:30–09:35 ET. Whole and half dollars also qualify. A dime can join a stronger level. The full width of a group fits within two price ticks or one median spread over the preceding two minutes, whichever is larger.
+- A spring requires a print below the reference and then a fresh print above it with the bid back at or above support. An upthrust mirrors this at resistance using the ask. Either three-second shares or print count can qualify against the median of forty preceding three-second windows. Alternatively, aggressive prints can stall beyond the level with at most one spread of additional movement in the two seconds after the initial second.
+- A repeat requires a fresh sweep after 20 seconds and a five-second departure at least twice the grouping width beyond the zone. The cooldown and departure can overlap.
 
 ### Absorption zones
 

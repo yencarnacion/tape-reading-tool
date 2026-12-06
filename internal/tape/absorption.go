@@ -303,6 +303,8 @@ func (s *Store) SeedAbsorption(symbol string, stage *RebuildStage) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.absorption = stage.tape.absorption
+	t.reversal = stage.tape.reversal
+	t.reversalWarmup = append([]ReversalAlert(nil), t.reversal.alerts...)
 	t.quote = stage.tape.quote
 	t.quoteUS = stage.tape.quoteUS
 }
@@ -325,6 +327,7 @@ func (t *symbolTape) updateQuoteAt(bid, ask, bs, as float64, at int64) Quote {
 	t.quote.BidSize = bs
 	t.quote.AskSize = as
 	t.quoteUS = at
+	t.reversal.quote(at, bid, ask)
 	return t.quote
 }
 func (w storeSink) UpdateQuoteAt(bid, ask, bs, as float64, at int64) {
@@ -337,6 +340,7 @@ func (r *RebuildStage) UpdateQuoteAt(bid, ask, bs, as float64, at int64) {
 func (r *RebuildStage) SeedAbsorption(prior *RebuildStage) {
 	if prior != nil {
 		r.tape.absorption = prior.tape.absorption
+		r.tape.reversal = prior.tape.reversal
 		r.tape.quote = prior.tape.quote
 		r.tape.quoteUS = prior.tape.quoteUS
 	}

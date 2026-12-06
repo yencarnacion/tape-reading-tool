@@ -16,6 +16,11 @@ ibkr:
   connect_timeout: 3s
   subscription_cache: 3
 
+reversals:
+  activity_multiple: 1.5
+  stall_spreads: 1
+  reclaim_seconds: 12
+
 tape:
   default_symbol: AAPL
   ring_size: 50000

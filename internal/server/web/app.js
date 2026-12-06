@@ -1,4 +1,5 @@
 import { ExpectedMoveSource, drawOpening, openingText } from './expected-move.js';
+import { drawReversals, reversalDescription, ringReversal } from './reversal-alerts.js';
 import { absorptionZonesAt, drawAbsorptionZones, absorptionTimeX, absorptionHit, absorptionDescription } from './absorption-overlay.js';
 import { providerDayVolume } from './day-volume.js';
 import { createChartCrosshair } from './chart-crosshair.js';
@@ -87,7 +88,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   };
 
   const state = {
-    absorption: null, absorptionGeometry: [], symbol: 'AAPL', trades: [], bars: [], lastPriceTrade: null, quote: {}, history: [], status: {},
+    reversals: [], reversalGeometry: [], absorption: null, absorptionGeometry: [], symbol: 'AAPL', trades: [], bars: [], lastPriceTrade: null, quote: {}, history: [], status: {},
     defaults: null, settings: null, ws: null, reconnectTimer: null, reconnectDelay: 500,
     tapePool: [], dropped: 0, dirtyChart: true, dirtyDayContext: true, dirtyTape: true, dayMapCorner: 0,
     dayMapView: 'daily', dailyMap: { status: 'loading', bars: [], message: '' },
@@ -258,7 +259,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       }});
       const value = this.enabled ? config.masterVolume : 0;
       this.gain.gain.setTargetAtTime(value, this.context.currentTime, 0.012);
-      const tapeRateValue = config.tapeRateEnabled ? config.tapeRateVolume : 0;
+      const tapeRateValue = this.enabled && config.tapeRateEnabled ? config.tapeRateVolume : 0;
       this.tapeRateGain.gain.setTargetAtTime(tapeRateValue, this.context.currentTime, 0.025);
       this.node.port.postMessage({ type: 'tape-rate-active', active: tapeRateValue > 0 });
       this.node.port.postMessage({ type: 'tape-rate', rate: this.currentTapeRate });
@@ -278,6 +279,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         delayMS: base ? Math.max(0, Math.min(80, (trade.r - base) / 1000)) : 0
       }));
       this.node.port.postMessage({ type: 'ticks', events });
+      trades.forEach((trade, index) => { if (trade.reversal) ringReversal(this, events[index].delayMS); });
     }
   }
 
@@ -500,6 +502,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         };
       }
       const snapshot = message.snapshot;
+      state.reversals = snapshot.reversals || [];
+      state.reversalGeometry = [];
+      $('reversalStatus').textContent = snapshot.reversal_status || '';
       state.absorption = snapshot.absorption || null;
       state.absorptionGeometry = [];
       const generationChanged = state.streamGeneration !== (snapshot.generation || 0);
@@ -608,6 +613,14 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       return;
     }
     if (message.type === 'trades' && message.symbol === state.symbol) {
+      if (message.generation != null && message.generation !== state.streamGeneration) return;
+      if (message.reversal_warmup?.length) {
+        // The first snapshot can arrive while a seek is still warming.
+        // Historical markers are delivered separately from audible prints.
+        const end = message.reversal_warmup.at(-1).time_us;
+        state.reversals = message.reversal_warmup.concat(state.reversals.filter(a => a.time_us > end));
+        state.dirtyReplayChart = true;
+      }
       if (message.absorption && message.generation === state.streamGeneration) {
         state.absorption = message.absorption; state.dirtyReplayChart = true; state.dirtyChart = true;
       }
@@ -636,6 +649,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       return;
     }
     if (message.type === 'status') {
+      if (message.symbol === state.symbol && message.generation === state.streamGeneration && message.reversal_status) {
+        $('reversalStatus').textContent = message.reversal_status;
+      }
       if (message.symbol === state.symbol && message.generation === state.streamGeneration && message.absorption) {
         state.absorption = message.absorption; state.dirtyReplayChart = true; state.dirtyChart = true;
       }
@@ -677,6 +693,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
 
   function ingestTrades(trades) {
     for (const trade of trades) {
+      if (trade.reversal) state.reversals.push(trade.reversal);
       observePriceTrade(trade);
       appendTradePrefix(trade);
       state.trades.push(trade);
@@ -1594,6 +1611,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   }
 
   function drawReplayChart() {
+    state.reversalGeometry = [];
     syncTrendlineVisibility();
     gexOverlayGeometry = null;
     if (!document.hidden && state.settings?.showChart && state.marketChartView === 'minute' && !state.rewind.active &&
@@ -1765,7 +1783,6 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     drawGEXOverlayLabels(replayContext, gexOverlayGeometry);
     gexbotGeometry=GexbotContext.draw(replayContext,gexbotView,{left,right,top,bottom:priceBottom,priceY});
     gexDrawnResult = gexOverlay.result;
-    updateGEXHover();
     if (gexOverlay.active) updateGEXStatusText(true);
 
     const last = visible[visible.length - 1];
@@ -1844,6 +1861,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     replayContext.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     replayContext.fillText(formatPrice(last.close), right + 4, currentY);
     drawCurrentXtraBadges(xtraLevels, priceY, last.close, right, rightAxis, currentY);
+    if (!state.pendingReplayReset) state.reversalGeometry = drawReversals(replayContext,
+      state.reversals, visible, xAt, priceY, top, priceBottom);
+    updateGEXHover();
     state.dirtyReplayChart = Boolean(state.minuteScale.contracting);
 
     function drawReplayIndicator(key, color, lineWidth, alpha) {
@@ -3185,6 +3205,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     zones: absorptionZonesAt(state.absorption, serverNowUS(performance.now())), geometry: state.absorptionGeometry });
 
   function updateGEXHover() {
+    const marker = gexHoverPoint && state.reversalGeometry.findLast(({x,y}) =>
+      Math.abs(gexHoverPoint.x-x) <= 6 && Math.abs(gexHoverPoint.y-y) <= 6);
+    if (marker) { elements.replayChart.title = reversalDescription(marker.alert); return; }
     const row = gexHoverPoint && gexOverlayHit(gexOverlayGeometry, gexHoverPoint.x, gexHoverPoint.y);
     elements.replayChart.title = row && gexOverlay.view?.usable
       ? gexOverlayDescription(row, gexOverlay.result)
@@ -3225,9 +3248,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       mode: state.status.mode, status: state.status, clockUS: serverNowUS(now),
       spot: selectLastPrice(state.lastPriceTrade, state.quote)?.p, maxDTE,
       identity: `${state.replay?.generation || 0}|${state.status.epoch || 0}` });
-    if (!enabled || !gexOverlay.view?.usable) {
+    if ((!enabled || !gexOverlay.view?.usable) && gexOverlayGeometry) {
       gexOverlayGeometry = null;
-      elements.replayChart.title = '';
+      updateGEXHover();
     }
     if (elements.gexOverlayScope.value !== String(maxDTE)) elements.gexOverlayScope.value = String(maxDTE);
     const view = gexOverlay.view;

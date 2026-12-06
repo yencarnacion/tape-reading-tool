@@ -29,6 +29,8 @@ import (
 var webFS embed.FS
 
 type Server struct {
+	reversalDailyMu      sync.Mutex
+	reversalDaily        map[string]reversalDailyEntry
 	alertMu              sync.RWMutex
 	alertContext         *AlertContext
 	historyRequests      sync.Map // one cancellable request gate per history key
@@ -95,6 +97,8 @@ func (n *jsonNumber) UnmarshalJSON(data []byte) error {
 }
 
 type streamMessage struct {
+	ReversalWarmup []tape.ReversalAlert     `json:"reversal_warmup,omitempty"`
+	ReversalStatus string                   `json:"reversal_status,omitempty"`
 	OptionsEnabled *bool                    `json:"options_enabled,omitempty"`
 	Absorption     *tape.AbsorptionSnapshot `json:"absorption,omitempty"`
 	Generation     uint64                   `json:"generation,omitempty"`
@@ -146,6 +150,9 @@ func New(cfg config.Config, store *tape.Store, source feed.Feed, liveChart ...bo
 		server.dailyBars = source.DailyBars
 	}
 	server.gexbot = gexbot.New()
+	if replay, ok := source.(*feed.Replay); ok {
+		replay.ReversalInputs = server.newReversalInputs
+	}
 	server.gex = newGEXService(server.options, func() time.Time { return server.now() })
 	return server
 }
@@ -164,6 +171,9 @@ func (s *Server) ReserveRewindPane(reserve bool) {
 }
 
 func (s *Server) Serve(ctx context.Context) error {
+	if s.mode == "live" || s.mode == "massive" || s.mode == "demo" {
+		go s.liveReversalInputs(ctx)
+	}
 	defer s.forecast.cancel()
 	defer s.gex.close()
 	if s.companyReference != nil {
@@ -879,12 +889,12 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	defer pingTicker.Stop()
 
 	symbol := s.store.Active()
-	seq, err := s.writeSnapshot(conn, symbol)
+	seq, generation, err := s.writeSnapshot(conn, symbol)
 	if err != nil {
 		return
 	}
 	lastQuote := s.store.Snapshot(symbol, 0).Quote
-	generation := s.store.Generation(symbol)
+	warmupSent := false
 	lastAbsorptionRevision := int64(-1)
 	for {
 		select {
@@ -896,20 +906,20 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			active := s.store.Active()
 			if active != symbol {
 				symbol = active
-				seq, err = s.writeSnapshot(conn, symbol)
+				seq, generation, err = s.writeSnapshot(conn, symbol)
 				if err != nil {
 					return
 				}
-				generation = s.store.Generation(symbol)
+				warmupSent = false
 				lastQuote = s.store.Snapshot(symbol, 0).Quote
 				continue
 			}
 			if current := s.store.Generation(symbol); current != generation {
-				seq, err = s.writeSnapshot(conn, symbol)
+				seq, generation, err = s.writeSnapshot(conn, symbol)
 				if err != nil {
 					return
 				}
-				generation = current
+				warmupSent = false
 				lastQuote = s.store.Snapshot(symbol, 0).Quote
 				continue
 			}
@@ -930,15 +940,20 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 					absorptionUpdate = &absSnapshot.Absorption
 					lastAbsorptionRevision = absSnapshot.Absorption.Revision
 				}
+				var warmup []tape.ReversalAlert
+				if !warmupSent && len(absSnapshot.ReversalWarmup) > 0 {
+					warmup = absSnapshot.ReversalWarmup
+					warmupSent = true
+				}
 				quoteChanged := quote != lastQuote
-				if len(trades) == 0 && dropped == 0 && !quoteChanged && absorptionUpdate == nil {
+				if len(trades) == 0 && dropped == 0 && !quoteChanged && absorptionUpdate == nil && len(warmup) == 0 {
 					break
 				}
 				if len(trades) > 0 {
 					seq = trades[len(trades)-1].Seq
 				}
 				if err := writeWebSocketJSON(conn, streamMessage{
-					Type: "trades", Symbol: symbol, Trades: trades, Quote: &quote, Dropped: dropped, Absorption: absorptionUpdate, Generation: generation,
+					Type: "trades", Symbol: symbol, ReversalWarmup: warmup, Trades: trades, Quote: &quote, Dropped: dropped, Absorption: absorptionUpdate, Generation: generation,
 				}); err != nil {
 					return
 				}
@@ -952,7 +967,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			absSnapshot := s.store.Snapshot(symbol, 1)
 			absorption := absSnapshot.Absorption
 			if err := writeWebSocketJSON(conn, streamMessage{
-				Type: "status", Symbol: symbol, Absorption: &absorption, Generation: absSnapshot.Generation, AlertContext: s.currentAlertContext(symbol), Status: &status, History: s.store.Symbols(), ServerTimeMS: s.streamTimeMS(),
+				Type: "status", Symbol: symbol, ReversalStatus: absSnapshot.ReversalStatus, Absorption: &absorption, Generation: absSnapshot.Generation, AlertContext: s.currentAlertContext(symbol), Status: &status, History: s.store.Symbols(), ServerTimeMS: s.streamTimeMS(),
 			}); err != nil {
 				return
 			}
@@ -965,21 +980,28 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) writeSnapshot(conn *websocket.Conn, symbol string) (uint64, error) {
-	snapshot := s.store.Snapshot(symbol, s.cfg.Tape.SnapshotTrades)
+func (s *Server) writeSnapshot(conn *websocket.Conn, symbol string) (uint64, uint64, error) {
+	snapshot := s.store.ChartSnapshot(symbol, s.cfg.Tape.SnapshotTrades)
+	replayConfig := s.cfg.Replay
+	if replay, ok := s.feed.(*feed.Replay); ok {
+		active := replay.Status()
+		if active.Symbol == symbol && active.PositionUS > 0 {
+			replayConfig.Source, replayConfig.Provider, replayConfig.Speed = active.Source, active.Provider, active.Speed
+		}
+	}
 	message := streamMessage{
 		Type: "snapshot", Symbol: symbol, AlertContext: s.currentAlertContext(symbol), Snapshot: &snapshot,
-		Display: &s.cfg.Display, Audio: &s.cfg.Audio, ReplayConfig: &s.cfg.Replay, OptionsEnabled: &s.options.enabled,
+		Display: &s.cfg.Display, Audio: &s.cfg.Audio, ReplayConfig: &replayConfig, OptionsEnabled: &s.options.enabled,
 		ServerTimeMS: s.streamTimeMS(), MarketChart: s.liveChart, Xtra: s.liveXtra,
 		Rewind: &s.cfg.Rewind, RewindPane: s.rewindPane,
 	}
 	if err := writeWebSocketJSON(conn, message); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if len(snapshot.Trades) == 0 {
-		return 0, nil
+		return 0, snapshot.Generation, nil
 	}
-	return snapshot.Trades[len(snapshot.Trades)-1].Seq, nil
+	return snapshot.Trades[len(snapshot.Trades)-1].Seq, snapshot.Generation, nil
 }
 
 // streamTimeMS follows the replay timeline so receipt-time rolling windows

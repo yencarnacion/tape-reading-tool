@@ -18,6 +18,7 @@ const (
 )
 
 type Trade struct {
+	Reversal       *ReversalAlert `json:"reversal,omitempty"`
 	Flags          uint8          `json:"f,omitempty"`
 	Conditions     string         `json:"conditions,omitempty"`
 	Seq            uint64         `json:"s"`
@@ -54,13 +55,16 @@ type FeedStatus struct {
 }
 
 type Snapshot struct {
-	Absorption AbsorptionSnapshot `json:"absorption"`
-	Symbol     string             `json:"symbol"`
-	Quote      Quote              `json:"quote"`
-	Trades     []Trade            `json:"trades"`
-	History    []string           `json:"history"`
-	Status     FeedStatus         `json:"status"`
-	Generation uint64             `json:"generation"`
+	ReversalWarmup []ReversalAlert    `json:"-"`
+	Reversals      []ReversalAlert    `json:"reversals,omitempty"`
+	ReversalStatus string             `json:"reversal_status,omitempty"`
+	Absorption     AbsorptionSnapshot `json:"absorption"`
+	Symbol         string             `json:"symbol"`
+	Quote          Quote              `json:"quote"`
+	Trades         []Trade            `json:"trades"`
+	History        []string           `json:"history"`
+	Status         FeedStatus         `json:"status"`
+	Generation     uint64             `json:"generation"`
 }
 
 type Store struct {
@@ -74,19 +78,21 @@ type Store struct {
 }
 
 type symbolTape struct {
-	absorption   AbsorptionDetector
-	quoteUS      int64
-	mu           sync.RWMutex
-	symbol       string
-	items        []Trade
-	start        int
-	count        int
-	nextSeq      uint64
-	quote        Quote
-	lastMarketMS int64
-	lastPrice    float64
-	lastSide     int8
-	generation   uint64
+	reversal       reversalDetector
+	reversalWarmup []ReversalAlert // immutable after a replay start or seek
+	absorption     AbsorptionDetector
+	quoteUS        int64
+	mu             sync.RWMutex
+	symbol         string
+	items          []Trade
+	start          int
+	count          int
+	nextSeq        uint64
+	quote          Quote
+	lastMarketMS   int64
+	lastPrice      float64
+	lastSide       int8
+	generation     uint64
 }
 
 func NewStore(defaultSymbol string, ringSize, historySize int) *Store {
@@ -193,6 +199,7 @@ func (s *Store) ClearTopOfBook(symbol string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.absorption = AbsorptionDetector{}
+	t.reversal.clearTape()
 	t.quoteUS = 0
 	t.quote = Quote{PreviousClose: t.quote.PreviousClose, LastPrice: t.quote.LastPrice, LastTimeMS: t.quote.LastTimeMS}
 }
@@ -277,7 +284,11 @@ func (s *Store) Quote(symbol string) Quote {
 	return tape.quote
 }
 
-func (s *Store) Snapshot(symbol string, limit int) Snapshot {
+func (s *Store) Snapshot(symbol string, limit int) Snapshot { return s.snapshot(symbol, limit, false) }
+func (s *Store) ChartSnapshot(symbol string, limit int) Snapshot {
+	return s.snapshot(symbol, limit, true)
+}
+func (s *Store) snapshot(symbol string, limit int, chart bool) Snapshot {
 	s.mu.RLock()
 	if symbol == "" {
 		symbol = s.active
@@ -289,8 +300,9 @@ func (s *Store) Snapshot(symbol string, limit int) Snapshot {
 	if tape == nil {
 		return Snapshot{Symbol: symbol, History: history, Status: status}
 	}
-	trades, quote, generation, absorption := tape.snapshot(limit)
-	return Snapshot{Symbol: symbol, Quote: quote, Trades: trades, History: history, Status: status, Generation: generation, Absorption: absorption}
+	result := tape.snapshot(limit, chart)
+	result.Symbol, result.History, result.Status = symbol, history, status
+	return result
 }
 
 func (s *Store) Generation(symbol string) uint64 {
@@ -442,6 +454,8 @@ func (s *Store) Clear(symbol string) {
 	tape.lastPrice = 0
 	tape.lastSide = 0
 	tape.absorption = AbsorptionDetector{}
+	tape.reversal = reversalDetector{}
+	tape.reversalWarmup = nil
 	tape.quoteUS = 0
 	tape.generation++
 	tape.mu.Unlock()
@@ -568,6 +582,7 @@ func (t *symbolTape) appendLocked(exchangeTime, received time.Time, price, size 
 		Price: price, Size: size, Class: class, Side: side, Bid: bid, Ask: ask, Flags: flags, Conditions: conditions,
 	}
 	t.absorption.Add(trade, t.quoteUS)
+	trade.Reversal = t.reversal.trade(trade, t.quote, t.quoteUS)
 	t.nextSeq++
 	if UpdatesLastPrice(flags) && size > 0 {
 		t.updateLastPriceLocked(price, exchangeTime.UnixMilli())
@@ -590,7 +605,7 @@ func (t *symbolTape) appendLocked(exchangeTime, received time.Time, price, size 
 	return trade
 }
 
-func (t *symbolTape) snapshot(limit int) ([]Trade, Quote, uint64, AbsorptionSnapshot) {
+func (t *symbolTape) snapshot(limit int, chart bool) Snapshot {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	if limit <= 0 || limit > t.count {
@@ -601,7 +616,11 @@ func (t *symbolTape) snapshot(limit int) ([]Trade, Quote, uint64, AbsorptionSnap
 	for i := range result {
 		result[i] = t.items[(t.start+first+i)%len(t.items)]
 	}
-	return result, t.quote, t.generation, t.absorption.Snapshot()
+	snap := Snapshot{ReversalWarmup: t.reversalWarmup, Trades: result, Quote: t.quote, Generation: t.generation, Absorption: t.absorption.Snapshot(), ReversalStatus: t.reversal.status()}
+	if chart {
+		snap.Reversals = append([]ReversalAlert(nil), t.reversal.alerts...)
+	}
+	return snap
 }
 
 func (t *symbolTape) since(seq uint64, limit int) ([]Trade, Quote, uint64, bool, uint64) {

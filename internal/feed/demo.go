@@ -74,7 +74,7 @@ func (d *Demo) Run(ctx context.Context) {
 				}
 				bid := price - spread
 				ask := price + spread
-				d.store.UpdateQuote(symbol, bid, ask, 100+float64(rng.Intn(1500)), 100+float64(rng.Intn(1500)))
+				d.store.UpdateQuoteAt(symbol, bid, ask, 100+float64(rng.Intn(1500)), 100+float64(rng.Intn(1500)), time.Now().UnixMicro())
 				tradePrice := price
 				r := rng.Float64()
 				switch {
