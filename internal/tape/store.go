@@ -18,6 +18,7 @@ const (
 )
 
 type Trade struct {
+	Imbalance      *ImbalanceWick `json:"imbalance,omitempty"`
 	Reversal       *ReversalAlert `json:"reversal,omitempty"`
 	Flags          uint8          `json:"f,omitempty"`
 	Conditions     string         `json:"conditions,omitempty"`
@@ -55,6 +56,9 @@ type FeedStatus struct {
 }
 
 type Snapshot struct {
+	ImbalanceWarmup []ImbalanceWick `json:"-"`
+	Imbalances      []ImbalanceWick `json:"imbalances,omitempty"`
+
 	ReversalWarmup []ReversalAlert    `json:"-"`
 	Reversals      []ReversalAlert    `json:"reversals,omitempty"`
 	ReversalStatus string             `json:"reversal_status,omitempty"`
@@ -78,6 +82,9 @@ type Store struct {
 }
 
 type symbolTape struct {
+	imbalance       imbalanceDetector
+	imbalanceWarmup []ImbalanceWick
+
 	reversal       reversalDetector
 	reversalWarmup []ReversalAlert // immutable after a replay start or seek
 	absorption     AbsorptionDetector
@@ -200,6 +207,7 @@ func (s *Store) ClearTopOfBook(symbol string) {
 	defer t.mu.Unlock()
 	t.absorption = AbsorptionDetector{}
 	t.reversal.clearTape()
+	t.imbalance = imbalanceDetector{alerts: t.imbalance.alerts}
 	t.quoteUS = 0
 	t.quote = Quote{PreviousClose: t.quote.PreviousClose, LastPrice: t.quote.LastPrice, LastTimeMS: t.quote.LastTimeMS}
 }
@@ -456,6 +464,8 @@ func (s *Store) Clear(symbol string) {
 	tape.absorption = AbsorptionDetector{}
 	tape.reversal = reversalDetector{}
 	tape.reversalWarmup = nil
+	tape.imbalance = imbalanceDetector{}
+	tape.imbalanceWarmup = nil
 	tape.quoteUS = 0
 	tape.generation++
 	tape.mu.Unlock()
@@ -583,6 +593,7 @@ func (t *symbolTape) appendLocked(exchangeTime, received time.Time, price, size 
 	}
 	t.absorption.Add(trade, t.quoteUS)
 	trade.Reversal = t.reversal.trade(trade, t.quote, t.quoteUS)
+	trade.Imbalance = t.imbalance.trade(trade)
 	t.nextSeq++
 	if UpdatesLastPrice(flags) && size > 0 {
 		t.updateLastPriceLocked(price, exchangeTime.UnixMilli())
@@ -616,8 +627,9 @@ func (t *symbolTape) snapshot(limit int, chart bool) Snapshot {
 	for i := range result {
 		result[i] = t.items[(t.start+first+i)%len(t.items)]
 	}
-	snap := Snapshot{ReversalWarmup: t.reversalWarmup, Trades: result, Quote: t.quote, Generation: t.generation, Absorption: t.absorption.Snapshot(), ReversalStatus: t.reversal.status()}
+	snap := Snapshot{ImbalanceWarmup: t.imbalanceWarmup, ReversalWarmup: t.reversalWarmup, Trades: result, Quote: t.quote, Generation: t.generation, Absorption: t.absorption.Snapshot(), ReversalStatus: t.reversal.status()}
 	if chart {
+		snap.Imbalances = append([]ImbalanceWick(nil), t.imbalance.alerts...)
 		snap.Reversals = append([]ReversalAlert(nil), t.reversal.alerts...)
 	}
 	return snap

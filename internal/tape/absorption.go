@@ -304,6 +304,8 @@ func (s *Store) SeedAbsorption(symbol string, stage *RebuildStage) {
 	defer t.mu.Unlock()
 	t.absorption = stage.tape.absorption
 	t.reversal = stage.tape.reversal
+	t.imbalance = stage.tape.imbalance
+	t.imbalanceWarmup = append([]ImbalanceWick(nil), t.imbalance.alerts...)
 	t.reversalWarmup = append([]ReversalAlert(nil), t.reversal.alerts...)
 	t.quote = stage.tape.quote
 	t.quoteUS = stage.tape.quoteUS
@@ -341,6 +343,7 @@ func (r *RebuildStage) SeedAbsorption(prior *RebuildStage) {
 	if prior != nil {
 		r.tape.absorption = prior.tape.absorption
 		r.tape.reversal = prior.tape.reversal
+		r.tape.imbalance = prior.tape.imbalance
 		r.tape.quote = prior.tape.quote
 		r.tape.quoteUS = prior.tape.quoteUS
 	}

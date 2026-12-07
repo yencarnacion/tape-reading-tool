@@ -97,6 +97,8 @@ func (n *jsonNumber) UnmarshalJSON(data []byte) error {
 }
 
 type streamMessage struct {
+	ImbalanceWarmup []tape.ImbalanceWick `json:"imbalance_warmup,omitempty"`
+
 	ReversalWarmup []tape.ReversalAlert     `json:"reversal_warmup,omitempty"`
 	ReversalStatus string                   `json:"reversal_status,omitempty"`
 	OptionsEnabled *bool                    `json:"options_enabled,omitempty"`
@@ -941,19 +943,21 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 					lastAbsorptionRevision = absSnapshot.Absorption.Revision
 				}
 				var warmup []tape.ReversalAlert
-				if !warmupSent && len(absSnapshot.ReversalWarmup) > 0 {
+				var imbalanceWarmup []tape.ImbalanceWick
+				if !warmupSent && (len(absSnapshot.ReversalWarmup) > 0 || len(absSnapshot.ImbalanceWarmup) > 0) {
+					imbalanceWarmup = absSnapshot.ImbalanceWarmup
 					warmup = absSnapshot.ReversalWarmup
 					warmupSent = true
 				}
 				quoteChanged := quote != lastQuote
-				if len(trades) == 0 && dropped == 0 && !quoteChanged && absorptionUpdate == nil && len(warmup) == 0 {
+				if len(trades) == 0 && dropped == 0 && !quoteChanged && absorptionUpdate == nil && len(warmup) == 0 && len(imbalanceWarmup) == 0 {
 					break
 				}
 				if len(trades) > 0 {
 					seq = trades[len(trades)-1].Seq
 				}
 				if err := writeWebSocketJSON(conn, streamMessage{
-					Type: "trades", Symbol: symbol, ReversalWarmup: warmup, Trades: trades, Quote: &quote, Dropped: dropped, Absorption: absorptionUpdate, Generation: generation,
+					Type: "trades", Symbol: symbol, ReversalWarmup: warmup, ImbalanceWarmup: imbalanceWarmup, Trades: trades, Quote: &quote, Dropped: dropped, Absorption: absorptionUpdate, Generation: generation,
 				}); err != nil {
 					return
 				}

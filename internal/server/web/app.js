@@ -1,5 +1,6 @@
 import { ExpectedMoveSource, drawOpening, openingText } from './expected-move.js';
-import { drawReversals, reversalDescription, ringReversal } from './reversal-alerts.js';
+import { drawReversals, reversalDescription, loadImbalancePhone, ringTradeAlerts } from './reversal-alerts.js';
+import { rememberWick, drawImbalanceWicks } from './imbalance-wicks.js';
 import { drawFiveMinuteBoxes, drawFiveMinuteMarks, fiveMinuteBoxAt } from './five-minute-boxes.js';
 import { absorptionZonesAt, drawAbsorptionZones, absorptionTimeX, absorptionHit, absorptionDescription } from './absorption-overlay.js';
 import { providerDayVolume } from './day-volume.js';
@@ -99,7 +100,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   ];
 
   const state = {
-    reversals: [], reversalGeometry: [], absorption: null, absorptionGeometry: [], symbol: 'AAPL', trades: [], bars: [], lastPriceTrade: null, quote: {}, history: [], status: {},
+    imbalanceWicks: new Map(), reversals: [], reversalGeometry: [], absorption: null, absorptionGeometry: [], symbol: 'AAPL', trades: [], bars: [], lastPriceTrade: null, quote: {}, history: [], status: {},
     defaults: null, settings: null, ws: null, reconnectTimer: null, reconnectDelay: 500,
     tapePool: [], dropped: 0, dirtyChart: true, dirtyDayContext: true, dirtyTape: true, dayMapCorner: 0,
     dayMapView: 'daily', dailyMap: { status: 'loading', bars: [], message: '' },
@@ -227,7 +228,11 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       this.starting = true;
       try {
         this.context = new AudioContext({ latencyHint: 'interactive' });
-        await this.context.audioWorklet.addModule('/audio-worklet.js');
+        const [phoneBuffer] = await Promise.all([
+          loadImbalancePhone(this.context).catch(error => { console.warn('Telephone ring:', error); return null; }),
+          this.context.audioWorklet.addModule('/audio-worklet.js')
+        ]);
+        this.phoneBuffer = phoneBuffer;
         this.node = new AudioWorkletNode(this.context, 'tape-mixer', {
           numberOfInputs: 0,
           numberOfOutputs: 2,
@@ -291,7 +296,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         delayMS: base ? Math.max(0, Math.min(80, (trade.r - base) / 1000)) : 0
       }));
       this.node.port.postMessage({ type: 'ticks', events });
-      trades.forEach((trade, index) => { if (trade.reversal) ringReversal(this, events[index].delayMS); });
+      trades.forEach((trade, index) => { if (trade.reversal || trade.imbalance) ringTradeAlerts(this, trade, events[index].delayMS); });
     }
   }
 
@@ -516,6 +521,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         };
       }
       const snapshot = message.snapshot;
+      state.imbalanceWicks.clear();
+      for (const wick of snapshot.imbalances || []) rememberWick(state.imbalanceWicks, wick);
       state.reversals = snapshot.reversals || [];
       state.reversalGeometry = [];
       $('reversalStatus').textContent = snapshot.reversal_status || '';
@@ -628,6 +635,10 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     }
     if (message.type === 'trades' && message.symbol === state.symbol) {
       if (message.generation != null && message.generation !== state.streamGeneration) return;
+      if (message.imbalance_warmup?.length) {
+        for (const wick of message.imbalance_warmup) rememberWick(state.imbalanceWicks, wick);
+        state.dirtyReplayChart = true;
+      }
       if (message.reversal_warmup?.length) {
         // The first snapshot can arrive while a seek is still warming.
         // Historical markers are delivered separately from audible prints.
@@ -708,6 +719,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   function ingestTrades(trades) {
     for (const trade of trades) {
       if (trade.reversal) state.reversals.push(trade.reversal);
+      if (trade.imbalance) rememberWick(state.imbalanceWicks, trade.imbalance);
       observePriceTrade(trade);
       appendTradePrefix(trade);
       state.trades.push(trade);
@@ -1890,8 +1902,10 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     replayContext.fillText(formatPrice(last.close), right + 4, currentY);
     drawCurrentXtraBadges(xtraLevels, priceY, last.close, right, rightAxis, currentY);
     if (fiveMinuteBoxes.length) drawFiveMinuteMarks(replayContext, fiveMinuteBoxes, highlightedBox, boxPlot);
-    if (!state.pendingReplayReset) state.reversalGeometry = drawReversals(replayContext,
-      state.reversals, visible, xAt, priceY, top, priceBottom);
+    if (!state.pendingReplayReset) {
+      state.reversalGeometry = drawReversals(replayContext, state.reversals, visible, xAt, priceY, top, priceBottom);
+      drawImbalanceWicks(replayContext, state.imbalanceWicks, visible, xAt, priceY, boxPlot, state.reversalGeometry);
+    }
     updateGEXHover();
     state.dirtyReplayChart = Boolean(state.minuteScale.contracting);
 

@@ -14,6 +14,7 @@ func (t *symbolTape) applyReversalUpdate(u ReversalUpdate) {
 	defer t.mu.Unlock()
 	d := &t.reversal
 	if s := u.Session; s != nil {
+		t.imbalance.seed(s)
 		if s.StartUS == d.session.StartUS && len(s.Minutes) > 0 && d.lastUS > 0 && s.Minutes[len(s.Minutes)-1].TimeUS > d.lastUS {
 			// Returning to a previously selected ticker can leave a hole in the live tape.
 			for _, b := range s.Minutes {

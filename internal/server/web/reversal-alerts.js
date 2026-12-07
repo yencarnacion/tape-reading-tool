@@ -51,14 +51,53 @@ export function ringReversal(audio, delayMS = 0) {
   if (!audio.ready || !audio.enabled || audio.context.state !== 'running') return;
   const ctx = audio.context, at = ctx.currentTime + delayMS / 1000;
   for (const [frequency, amplitude, duration] of [[1320, .22, .38], [3470, .055, .16]]) {
-    const carrier = ctx.createOscillator(), envelope = ctx.createGain();
-    carrier.frequency.value = frequency;
-    envelope.gain.setValueAtTime(.0001, at);
-    envelope.gain.exponentialRampToValueAtTime(amplitude, at + .004);
-    envelope.gain.exponentialRampToValueAtTime(.0001, at + duration);
-    carrier.connect(envelope).connect(audio.gain);
-    carrier.onended = () => { carrier.disconnect(); envelope.disconnect(); };
-    carrier.start(at);
-    carrier.stop(at + duration);
+    playTone(audio, at, frequency, amplitude, duration);
+  }
+}
+
+function playTone(audio, at, frequency, amplitude, duration) {
+  const ctx = audio.context;
+  const carrier = ctx.createOscillator(), envelope = ctx.createGain();
+  carrier.frequency.value = frequency;
+  envelope.gain.setValueAtTime(.0001, at);
+  envelope.gain.exponentialRampToValueAtTime(amplitude, at + .004);
+  envelope.gain.exponentialRampToValueAtTime(.0001, at + duration);
+  carrier.connect(envelope).connect(audio.gain);
+  carrier.onended = () => { carrier.disconnect(); envelope.disconnect(); };
+  carrier.start(at);
+  carrier.stop(at + duration);
+}
+
+export async function loadImbalancePhone(context) {
+  const response = await fetch('/imbalance-phone.wav');
+  if (!response.ok) throw new Error('Telephone ring HTTP ' + response.status);
+  return context.decodeAudioData(await response.arrayBuffer());
+}
+
+function ringPhone(audio, rising, at) {
+  if (audio.phoneBuffer) {
+    const source = audio.context.createBufferSource();
+    source.buffer = audio.phoneBuffer;
+    source.playbackRate.value = rising ? 1.04 : .96;
+    source.connect(audio.gain);
+    source.onended = () => source.disconnect();
+    source.start(at);
+    return;
+  }
+  // Retain a telephone trill if the local sample could not be loaded.
+  const base = rising ? 940 : 840;
+  for (let strike = 0; strike < 10; strike++) {
+    const time = at + strike * .055;
+    playTone(audio, time, base, .32, .065);
+    playTone(audio, time, base * 2.47, .19, .075);
+  }
+}
+
+export function ringTradeAlerts(audio, trade, delayMS) {
+  if (!audio.ready || !audio.enabled || audio.context.state !== 'running') return;
+  if (trade.reversal) ringReversal(audio, delayMS);
+  if (trade.imbalance) {
+    const at = audio.context.currentTime + delayMS / 1000;
+    ringPhone(audio, trade.imbalance.extreme < trade.imbalance.open, at);
   }
 }
