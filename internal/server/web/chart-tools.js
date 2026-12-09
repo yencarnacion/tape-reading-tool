@@ -1,5 +1,6 @@
 import { crosshairReading } from './chart-crosshair.js';
 import { slopeReading } from './slope-pace.js';
+import { adrHeightReading } from './adr-height.js';
 
 const STORAGE_KEY = 'tape-reading-tool.chart-tools.v1';
 const defaults = { color: '#a9c7ff', width: 2, dash: 'solid' };
@@ -8,7 +9,19 @@ const patterns = { solid: [], dashed: [8, 5], dotted: [1, 5] };
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
 // A tool supplies its measurement. Point selection, style, and rendering are shared.
-const tools = { slope: { name: 'Slope', measure: slopeReading } };
+const tools = {
+  slope: {
+    name: 'Slope', secondPoint: 'Click a second candle in this pane.',
+    invalidPoint: 'Choose a candle with a different time.',
+    measure: (line, end, geometry, preview) =>
+      slopeReading(line.first, end, geometry.period, preview ? undefined : geometry.historyBars)
+  },
+  adrHeight: {
+    name: 'ADR height', secondPoint: 'Click the other edge of the price range.',
+    invalidPoint: 'Choose a point with a positive price.',
+    measure: (line, end) => adrHeightReading(line.first, end, line.baseline)
+  }
+};
 
 function preferences() {
   let saved;
@@ -69,6 +82,7 @@ function paintLine(ctx, a, b, measurement, style, g, labels, selected, preview) 
       ctx.fill();
     }
   }
+  let labelBox = null;
   if (measurement) {
     const { label, standout } = measurement;
     ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -83,16 +97,18 @@ function paintLine(ctx, a, b, measurement, style, g, labels, selected, preview) 
     const y = candidates.find(top => !labels.some(box =>
       x < box.x + box.width + 2 && x + width + 2 > box.x && top < box.y + 19 && top + 19 > box.y
     )) ?? candidates[0];
-    labels.push({ x, y, width });
+    labelBox = { x, y, width };
+    labels.push(labelBox);
     ctx.fillStyle = '#111923';
     ctx.fillRect(x, y, width, 17);
     ctx.fillStyle = standout ? '#ffdb9c' : '#f4f7fb';
     ctx.fillText(label, x + 5, y + 8.5);
   }
   ctx.restore();
+  return labelBox;
 }
 
-export function createChartTools(workspace, canvases) {
+export function createChartTools(workspace, canvases, loadADR20) {
   const dock = workspace.querySelector('#chartToolsDock');
   const toolbar = workspace.querySelector('#chartTools');
   const handle = toolbar.querySelector('[data-drawing-handle]');
@@ -102,11 +118,12 @@ export function createChartTools(workspace, canvases) {
   const hint = toolbar.querySelector('[data-drawing-hint]');
   const status = toolbar.querySelector('[data-drawing-status]');
   const stylePanel = document.getElementById(styleButton.getAttribute('popovertarget'));
+  const removeLine = stylePanel.querySelector('[data-drawing-delete]');
   const fields = [...stylePanel.querySelectorAll('[data-line-property]')];
   const settings = preferences();
   const panes = new Map();
   const drawings = [];
-  let tool = null, first = null, hover = null, selected = null, pending = 0;
+  let tool = null, draft = null, hover = null, selected = null, pending = 0;
   let dockVisible = true, chartVisible = true, drag = null;
 
   function save() {
@@ -121,7 +138,7 @@ export function createChartTools(workspace, canvases) {
   }
   function chooseTool(next) {
     tool = next;
-    first = hover = selected = null;
+    draft = hover = selected = null;
     for (const button of toolButtons) button.setAttribute('aria-pressed', String(button.dataset.drawingTool === tool));
     workspace.classList.toggle('chart-tools-armed', Boolean(tool));
     instructions(tool ? 'Click the first point in a price pane.' : '');
@@ -137,9 +154,10 @@ export function createChartTools(workspace, canvases) {
     const style = selected?.style || settings.style;
     for (const field of fields) field.value = style[field.dataset.lineProperty];
     stylePanel.querySelector('[data-style-target]').textContent = selected ? 'Selected line style' : 'New line style';
-    const pace = stylePanel.querySelector('[data-drawing-measurement]');
-    pace.hidden = !selected;
-    pace.textContent = selected?.measurement.detail || '';
+    const reading = stylePanel.querySelector('[data-drawing-measurement]');
+    reading.hidden = !selected;
+    reading.textContent = selected?.measurement.detail || '';
+    removeLine.hidden = !selected;
   }
   function schedule() {
     if (!pending) pending = requestAnimationFrame(paint);
@@ -150,7 +168,7 @@ export function createChartTools(workspace, canvases) {
       const g = pane.geometry;
       const visible = g && !pane.canvas.hidden && pane.canvas.getClientRects().length;
       const items = visible ? drawings.filter(drawing => drawing.scope === pane.scope) : [];
-      const drawingHere = visible && first?.pane === pane && first.scope === pane.scope;
+      const drawingHere = visible && draft?.pane === pane && draft.scope === pane.scope;
       pane.overlay.hidden = !items.length && !drawingHere;
       if (pane.overlay.hidden) continue;
       const ratio = Math.min(2, window.devicePixelRatio || 1);
@@ -169,12 +187,12 @@ export function createChartTools(workspace, canvases) {
       for (const drawing of items) {
         const a = project(g, drawing.first);
         const b = project(g, drawing.second);
-        if (a && b) paintLine(ctx, a, b, drawing.measurement, drawing.style, g, labels, drawing === selected, false);
+        drawing.labelBox = a && b ? paintLine(ctx, a, b, drawing.measurement, drawing.style, g, labels, drawing === selected, false) : null;
       }
       if (drawingHere) {
-        const a = project(g, first.point);
+        const a = project(g, draft.first);
         const b = hover ? project(g, hover) : null;
-        if (a && b) paintLine(ctx, a, b, tools[tool].measure(first.point, hover, g.period), settings.style, g, labels, true, true);
+        if (a && b) paintLine(ctx, a, b, tools[tool].measure(draft, hover, g, true), settings.style, g, labels, true, true);
         else if (a) {
           ctx.fillStyle = settings.style.color;
           ctx.beginPath();
@@ -204,7 +222,10 @@ export function createChartTools(workspace, canvases) {
       if (drawing.scope !== pane.scope) return false;
       const a = project(pane.geometry, drawing.first);
       const b = project(pane.geometry, drawing.second);
-      return a && b && hitDistance(local, a, b) <= Math.max(7, drawing.style.width + 3);
+      if (!a || !b) return false;
+      const box = drawing.labelBox;
+      if (box && local.x >= box.x && local.x <= box.x + box.width && local.y >= box.y && local.y <= box.y + 17) return true;
+      return hitDistance(local, a, b) <= Math.max(7, drawing.style.width + 3);
     });
     setSelection(hit || null);
   }
@@ -219,12 +240,12 @@ export function createChartTools(workspace, canvases) {
     const pane = { canvas, overlay, context: overlay.getContext('2d'), geometry: null, scope: '' };
     panes.set(canvas, pane);
     canvas.addEventListener('pointermove', event => {
-      if (first?.pane !== pane) return;
+      if (draft?.pane !== pane) return;
       hover = anchorFrom(pane, localPoint(pane, event));
       schedule();
     });
     canvas.addEventListener('pointerleave', () => {
-      if (first?.pane !== pane) return;
+      if (draft?.pane !== pane) return;
       hover = null;
       schedule();
     });
@@ -236,15 +257,29 @@ export function createChartTools(workspace, canvases) {
         return;
       }
       if (!point) { instructions('Click inside a price pane.'); return; }
-      if (!first || first.pane !== pane || first.scope !== pane.scope) {
-        first = { pane, scope: pane.scope, point };
+      if (tool === 'adrHeight' && point.price <= 0) { instructions(tools[tool].invalidPoint); return; }
+      if (!draft || draft.pane !== pane || draft.scope !== pane.scope) {
+        const line = { pane, scope: pane.scope, tool, first: point };
+        draft = line;
+        if (tool === 'adrHeight') {
+          void loadADR20().then(baseline => {
+            line.baseline = baseline;
+            if (line.second) {
+              line.measurement = adrHeightReading(line.first, line.second, baseline);
+              if (selected === line) {
+                announce(line.measurement.detail);
+                if (stylePanel.matches(':popover-open')) syncFields();
+              }
+            }
+            schedule();
+          });
+        }
         hover = null;
-        instructions('Click a second candle in this pane.');
+        instructions(tools[tool].secondPoint);
       } else {
-        const g = pane.geometry;
-        const measurement = tools[tool].measure(first.point, point, g.period, g.historyBars);
-        if (!measurement) { instructions('Choose a candle with a different time.'); return; }
-        const drawing = { tool, scope: pane.scope, first: first.point, second: point, measurement, style: { ...settings.style } };
+        const measurement = tools[tool].measure(draft, point, pane.geometry, false);
+        if (!measurement) { instructions(tools[tool].invalidPoint); return; }
+        const drawing = Object.assign(draft, { second: point, measurement, style: { ...settings.style } });
         drawings.push(drawing);
         clear.disabled = false;
         chooseTool(null);
@@ -328,6 +363,14 @@ export function createChartTools(workspace, canvases) {
     chooseTool(null);
     announce('All chart drawings cleared.');
   });
+  removeLine.addEventListener('click', () => {
+    if (!selected) return;
+    drawings.splice(drawings.indexOf(selected), 1);
+    setSelection(null);
+    clear.disabled = !drawings.length;
+    stylePanel.hidePopover();
+    announce('Selected drawing deleted.');
+  });
   stylePanel.addEventListener('beforetoggle', event => {
     styleButton.setAttribute('aria-expanded', String(event.newState === 'open'));
     if (event.newState !== 'open') return;
@@ -371,13 +414,13 @@ export function createChartTools(workspace, canvases) {
     update(canvas, geometry, identity) {
       const pane = panes.get(canvas);
       const scope = canvas.id + '|' + identity;
-      if (first?.pane === pane && (first.scope !== scope || !geometry)) {
-        first = hover = null;
+      if (draft?.pane === pane && (draft.scope !== scope || !geometry)) {
+        draft = hover = null;
         instructions(tool ? 'Click the first point in a price pane.' : '');
       }
       pane.scope = scope;
       pane.geometry = geometry;
-      if (drawings.length || first || !pane.overlay.hidden) schedule();
+      if (drawings.length || draft || !pane.overlay.hidden) schedule();
     },
     setLayout(showChart, showTape) {
       chartVisible = showChart;

@@ -199,7 +199,8 @@
           <div id="chartTools" class="chart-tools" role="group" aria-label="Chart drawing tools">
             <button type="button" data-drawing-handle aria-label="Move drawing toolbar" title="Drag the toolbar anywhere in the workspace. With focus, use the arrow keys."><span aria-hidden="true">⠿</span></button>
             <button type="button" data-drawing-tool="slope" aria-pressed="false" title="Click two candles to measure price speed in basis points per minute. 1 bp = 0.01%. With enough prior data, 1× is typical and 3× is three times typical for this duration. Escape cancels."><span class="chart-slope-icon" aria-hidden="true"></span>Slope</button>
-            <button type="button" data-drawing-style popovertarget="chartLineStyle" aria-expanded="false" aria-label="Line style" title="Set width, style and color. Click an existing line to edit it."><span aria-hidden="true">⚙</span></button>
+            <button type="button" data-drawing-tool="adrHeight" aria-label="Measure ADR height" aria-pressed="false" title="Click the top and bottom of a price range, in either order. Height is measured in 20-session average daily ranges. Escape cancels."><span aria-hidden="true">↕</span>ADR</button>
+            <button type="button" data-drawing-style popovertarget="chartLineStyle" aria-expanded="false" aria-label="Line style" title="Set width, style and color. Select a line or its label, then open this menu to edit or delete it."><span aria-hidden="true">⚙</span></button>
             <button type="button" data-drawing-clear aria-label="Clear all chart drawings" title="Delete every drawing in this tab." disabled><span aria-hidden="true">×</span></button>
             <output class="chart-tool-hint" data-drawing-hint hidden></output>
             <output class="study-screen-reader" data-drawing-status role="status"></output>
@@ -230,6 +231,7 @@
     <label>Color <input type="color" data-line-property="color" value="#a9c7ff"></label>
     <label>Width <select data-line-property="width"><option value="1">1 px</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option><option value="6">6 px</option></select></label>
     <label>Pattern <select data-line-property="dash"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
+    <button type="button" data-drawing-delete hidden>Delete selected drawing</button>
     <button type="button" data-drawing-dock title="Return the toolbar below relative volume">Reset toolbar position</button>
   </div>
 

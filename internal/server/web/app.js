@@ -20,6 +20,7 @@ import { mergePanelSettings } from './panel-api.js';
 import { tapePressureManifest, createTapePressureInstance } from './tape-pressure-panel.js';
 import { blankPanelManifest } from './blank-panel.js';
 import { adrRTHManifest } from './adr-rth-extension-panel.js';
+import { calculateADR, marketParts } from './adr-rth-extension-model.js';
 import { AutoTrendlinesController } from './auto-trendlines-controller.js';
 import { ChartHistoryLoader, mergeChartHistory } from './chart-history.js';
 import { createLowerPanelHost, lowerPanelSettings, DEFAULT_LOWER_PANEL } from './lower-panel-slot.js';
@@ -307,7 +308,37 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   const dailyContext = elements.dailyChart.getContext('2d', { alpha: false, desynchronized: true });
   const drawingCanvases = [elements.chart, elements.replayChart, elements.dailyChart, elements.rewindCanvas];
   const chartCrosshairs = new Map(drawingCanvases.map(canvas => [canvas, createChartCrosshair(canvas, formatPrice)]));
-  const chartTools = createChartTools(elements.workspace, drawingCanvases);
+  const chartTools = createChartTools(elements.workspace, drawingCanvases, loadDrawingADR20);
+  let drawingADRKey = '', drawingADRRequest = null;
+
+  async function getCompletedDailyBars({ symbol, beforeSessionDateET, limit, signal }) {
+    const query = new URLSearchParams({ symbol, before: beforeSessionDateET, limit: String(limit) });
+    const response = await fetch(`/api/panel-data/daily-bars?${query}`, { signal });
+    if (!response.ok) throw new Error((await response.text()).trim() || 'daily history unavailable');
+    return response.json();
+  }
+
+  function loadDrawingADR20() {
+    const symbol = state.symbol;
+    const before = marketParts(serverNowUS(performance.now()))?.sessionDateET;
+    if (!before) return Promise.resolve({ status: 'unavailable' });
+    const key = [symbol, before, state.status.mode, state.replayConfig?.source, state.replayConfig?.provider].join('|');
+    if (drawingADRRequest && key === drawingADRKey) return drawingADRRequest;
+    drawingADRKey = key;
+    const request = getCompletedDailyBars({ symbol, beforeSessionDateET: before, limit: 20 })
+      .then(history => history.symbol === symbol && history.status !== 'unavailable'
+        ? calculateADR(history.bars, 20, before) : { status: 'unavailable' })
+      .catch(() => ({ status: 'unavailable' }))
+      .then(result => {
+        // A later drawing can retry incomplete history. An older request must
+        // never evict a newer symbol's baseline.
+        if (result.status !== 'ready' && drawingADRRequest === request) drawingADRRequest = null;
+        return result;
+      });
+    drawingADRRequest = request;
+    return request;
+  }
+
   function updateChartGeometry(canvas, geometry) {
     chartCrosshairs.get(canvas).update(geometry);
     const identity = [state.symbol, state.status.mode];
@@ -474,12 +505,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
               if (!response.ok) throw new Error('Options gateway unavailable');
               return response.json();
             },
-            getCompletedDailyBars: async ({ symbol, beforeSessionDateET, limit, signal }) => {
-              const query = new URLSearchParams({ symbol, before: beforeSessionDateET, limit: String(limit) });
-              const response = await fetch(`/api/panel-data/daily-bars?${query}`, { signal });
-              if (!response.ok) throw new Error((await response.text()).trim() || 'daily history unavailable');
-              return response.json();
-            },
+            getCompletedDailyBars,
             getRTHSessionContext: async ({ symbol, sessionDateET, throughUS, signal }) => {
               const query = new URLSearchParams({ symbol, session: sessionDateET, through_us: String(Math.round(throughUS)) });
               const response = await fetch(`/api/panel-data/rth-context?${query}`, { signal });

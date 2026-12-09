@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { adrHeightReading } from '../internal/server/web/adr-height.js';
 import {
   applyEligibleTrades, calculateADR, calculateExtension, classifyRTH, displayNumber, extensionTone, seedRTHContext, validCompletedDailyBar
 } from '../internal/server/web/adr-rth-extension-model.js';
@@ -22,6 +23,20 @@ assert.equal(validCompletedDailyBar({ ...bars[0], complete: false }, '2026-08-01
 assert.equal(calculateADR(bars.slice(0, 17), 20, '2026-08-01').status, 'insufficient');
 const flat = Array.from({ length: 20 }, (_, i) => ({ ...bars[0], sessionDateET: date(i), high: 100, close: 100 }));
 assert.equal(calculateADR(flat, 20, '2026-08-01').status, 'unavailable', 'zero ADR must not divide');
+
+// A consolidation's height is independent of time, direction, and click order.
+const edge = (price, time) => ({ price, time });
+const baseline = { status: 'ready', adr: 0.04 };
+const top = edge(102, 1000), bottom = edge(100, 9000);
+const height = adrHeightReading(top, bottom, baseline);
+assert.equal(height.label, '0.50 ADR');
+assert.deepEqual(adrHeightReading(bottom, top, baseline), height);
+assert.deepEqual(adrHeightReading(top, edge(100, top.time), baseline), height);
+assert.equal(adrHeightReading(bottom, bottom, baseline).label, '0.00 ADR');
+assert.equal(adrHeightReading(top, bottom, adr20).label, ((102 / 100 - 1) / expected).toFixed(2) + ' ADR');
+assert.equal(adrHeightReading(top, bottom, null).label, 'ADR20 loading…');
+assert.match(adrHeightReading(top, bottom, calculateADR(bars.slice(0, 17), 20)).detail, /17 of 20/);
+assert.equal(adrHeightReading(top, bottom, { status: 'ready', adr: 0 }).label, 'ADR20 unavailable');
 
 const context = { status: 'ready', symbol: 'AAPL', sessionDateET: '2026-07-24', open: 102, high: 108, highTimeUS: 1, low: 100, lowTimeUS: 1, last: 100, lastTimeUS: 2, eligibleTradeCount: 2, completeFromRTHOpen: true };
 assert.equal(calculateExtension({ status: 'ready', adr: .08 }, context, 'low').extension, 0);
