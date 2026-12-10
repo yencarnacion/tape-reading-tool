@@ -58,13 +58,22 @@ const context = {
     };
   }
 };
-const audio = {context, gain: master, phoneBuffer, enabled: true, ready: true};
+const audio = {context, reversalOutput: master, imbalanceOutput: master, phoneBuffer, enabled: true, ready: true};
 for (const [wick, rate] of [[bullish, 1.04], [bearish, .96]]) {
   tones.length = rings.length = 0;
   ringTradeAlerts(audio, {reversal: {}, imbalance: wick}, 50);
   assert.deepEqual(tones, [[1320, 2.05], [3470, 2.05]]);
   assert.deepEqual(rings, [[rate, 2.05]]);
 }
+for (const [triangles, wicks] of [[true, false], [false, true], [false, false]]) {
+  tones.length = rings.length = 0;
+  audio.reversalOutput = triangles ? master : null;
+  audio.imbalanceOutput = wicks ? master : null;
+  ringTradeAlerts(audio, {reversal: {}, imbalance: bullish}, 0);
+  assert.equal(tones.length, triangles ? 2 : 0);
+  assert.equal(rings.length, wicks ? 1 : 0);
+}
+audio.reversalOutput = audio.imbalanceOutput = master;
 audio.enabled = false;
 tones.length = rings.length = 0;
 ringTradeAlerts(audio, {reversal: {}, imbalance: bullish}, 0);

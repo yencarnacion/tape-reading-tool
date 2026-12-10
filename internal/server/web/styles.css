@@ -204,6 +204,19 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 #replayChartCanvas[hidden], #dailyChartCanvas[hidden] { display: none; }
 .market-chart-tabs { position: absolute; z-index: 5; top: 5px; left: 8px; display: flex; gap: 2px; }
 .market-chart-tabs button { min-height: 22px; height: 22px; padding: 0 8px; border-radius: 2px; color: var(--muted); background: rgba(14,18,23,.94); font: 850 9px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#indicatorsButton { anchor-name: --indicator-button; }
+#indicatorPanel { position: fixed; inset: auto; margin: 0; width: min(267px, calc(100vw - 12px)); padding: 10px 12px 4px; border: 1px solid #495562; border-radius: 5px; background: #111820; color: #ecf1f6; box-shadow: 0 6px 20px #0009; }
+@supports (left: anchor(left)) {
+  #indicatorPanel { position-anchor: --indicator-button; top: calc(anchor(bottom) + 4px); left: clamp(6px, anchor(left), calc(100vw - min(267px, 100vw - 12px) - 6px)); }
+}
+#indicatorPanel strong { display: block; font-size: 12px; }
+#indicatorPanel .switch-row { cursor: pointer; gap: 6px; }
+#indicatorPanel .switch-row:last-child { border-bottom: 0; }
+#indicatorPanel .switch-row i { margin-left: auto; flex: none; }
+#indicatorPanel input:focus-visible + i { outline: 2px solid var(--yellow); outline-offset: 2px; }
+#indicatorPanel .indicator-state { width: 3ch; font: 700 11px ui-monospace, monospace; color: var(--muted); }
+#indicatorPanel .indicator-state::after { content: 'OFF'; }
+#indicatorPanel input:checked ~ .indicator-state::after { content: 'ON'; color: var(--green); }
 .market-chart-tabs button.active { color: #07110e; border-color: var(--yellow); background: var(--yellow); }
 .market-chart-tabs button[hidden] { display: none; }
 #barRVOLButton.active { color: #081323; border-color: #90bff9; background: #90bff9; }

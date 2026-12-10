@@ -92,6 +92,9 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     replayPause: $('replayPause'), replayStartButton: $('replayStartButton')
   };
 
+  const indicatorsButton = $('indicatorsButton');
+  const indicatorPanel = $('indicatorPanel');
+  const indicatorSwitches = indicatorPanel.querySelectorAll('input[data-indicator]');
   const minuteStudyButtons = [
     [elements.fiveMinuteBoxesButton, 'showFiveMinuteBoxes', '5m BOXES'],
     [elements.absorptionButton, 'showAbsorption', 'ABS'],
@@ -218,6 +221,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       this.node = null;
       this.gain = null;
       this.tapeRateGain = null;
+      this.reversalOutput = null;
+      this.imbalanceOutput = null;
       this.ready = false;
       this.enabled = true;
       this.starting = false;
@@ -263,8 +268,23 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       updateSoundButton();
     }
 
+    // Disconnect an old branch so scheduled or decaying alerts cannot return
+    // when the trader quickly switches the indicator back on.
+    indicatorOutput(current, enabled) {
+      if (!enabled) {
+        current?.disconnect();
+        return null;
+      }
+      if (current) return current;
+      const output = this.context.createGain();
+      output.connect(this.gain);
+      return output;
+    }
+
     sync() {
       if (!state.settings || !this.ready) return;
+      this.reversalOutput = this.indicatorOutput(this.reversalOutput, state.settings.showReversals);
+      this.imbalanceOutput = this.indicatorOutput(this.imbalanceOutput, state.settings.showImbalanceWicks);
       const config = state.settings.audio;
       this.node.port.postMessage({ type: 'config', config: {
         buyPitchHz: config.buyPitchHz,
@@ -363,6 +383,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       showTape: display.show_tape !== false,
       showAbsorption: true,
       showFiveMinuteBoxes: true,
+      showReversals: true,
+      showImbalanceWicks: true,
       showMinuteVolume: true,
       showBarRVOL: false,
       showGEXOverlay: false,
@@ -406,6 +428,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     result.audio.profileVersion = SOUND_PROFILE_VERSION;
     result.showAbsorption = result.showAbsorption !== false;
     result.showFiveMinuteBoxes = result.showFiveMinuteBoxes !== false;
+    result.showReversals = result.showReversals !== false;
+    result.showImbalanceWicks = result.showImbalanceWicks !== false;
     result.showMinuteVolume = result.showMinuteVolume !== false;
     result.showBarRVOL = (saved.showBarRVOL ?? saved.showCumulativeRVOL) === true;
     delete result.showCumulativeRVOL;
@@ -1929,8 +1953,12 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     drawCurrentXtraBadges(xtraLevels, priceY, last.close, right, rightAxis, currentY);
     if (fiveMinuteBoxes.length) drawFiveMinuteMarks(replayContext, fiveMinuteBoxes, highlightedBox, boxPlot);
     if (!state.pendingReplayReset) {
-      state.reversalGeometry = drawReversals(replayContext, state.reversals, visible, xAt, priceY, top, priceBottom);
-      drawImbalanceWicks(replayContext, state.imbalanceWicks, visible, xAt, priceY, boxPlot, state.reversalGeometry);
+      if (state.settings.showReversals) {
+        state.reversalGeometry = drawReversals(replayContext, state.reversals, visible, xAt, priceY, top, priceBottom);
+      }
+      if (state.settings.showImbalanceWicks) {
+        drawImbalanceWicks(replayContext, state.imbalanceWicks, visible, xAt, priceY, boxPlot, state.reversalGeometry);
+      }
     }
     updateGEXHover();
     state.dirtyReplayChart = Boolean(state.minuteScale.contracting);
@@ -2465,6 +2493,20 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   }
 
   function bindControls() {
+    for (const input of indicatorSwitches) {
+      input.addEventListener('change', () => {
+        if (!state.settings) return;
+        state.settings[input.dataset.indicator] = input.checked;
+        commitSettings();
+        if (input.checked && audio.enabled && !audio.ready) void audio.start();
+      });
+    }
+    indicatorPanel.addEventListener('beforetoggle', event => {
+      if (event.newState !== 'open' || CSS.supports('left: anchor(left)')) return;
+      const rect = indicatorsButton.getBoundingClientRect();
+      indicatorPanel.style.top = (rect.bottom + 4) + 'px';
+      indicatorPanel.style.left = Math.max(6, Math.min(rect.left, window.innerWidth - 273)) + 'px';
+    });
     for (const [button, key] of minuteStudyButtons) {
       button.addEventListener('click', () => {
         if (!state.settings) return;
@@ -2660,6 +2702,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     elements.rewindPanel.addEventListener('pointerdown', markRewindInteraction);
 
     document.addEventListener('keydown', (event) => {
+      if (indicatorPanel.matches(':popover-open')) return;
       const editing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '');
       if (event.key === '/' && !editing) {
         event.preventDefault();
@@ -3263,6 +3306,11 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   let lastPaintMS = 0;
   function syncStudyControls() {
     if (!state.settings) return;
+    indicatorsButton.disabled = false;
+    indicatorsButton.hidden = state.marketChartView !== 'minute';
+    if ((indicatorsButton.hidden || !state.settings.showChart) && indicatorPanel.matches(':popover-open')) indicatorPanel.hidePopover();
+    for (const input of indicatorSwitches) input.checked = state.settings[input.dataset.indicator];
+    $('reversalStatus').hidden = !state.settings.showReversals;
     if (!state.settings.showBarRVOL || !state.settings.showChart || state.marketChartView !== 'minute') updateBarRVOLStatus('');
     for (const [button, key, label] of minuteStudyButtons) {
       const enabled = state.settings[key];

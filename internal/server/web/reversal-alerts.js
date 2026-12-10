@@ -48,21 +48,20 @@ export function reversalDescription(a) {
 // Both partials pass through the existing print master gain. Mute applies
 // even to a bell already decaying, and silent reconstruction never calls this.
 export function ringReversal(audio, delayMS = 0) {
-  if (!audio.ready || !audio.enabled || audio.context.state !== 'running') return;
+  if (!audio.ready || !audio.enabled || !audio.reversalOutput || audio.context.state !== 'running') return;
   const ctx = audio.context, at = ctx.currentTime + delayMS / 1000;
   for (const [frequency, amplitude, duration] of [[1320, .22, .38], [3470, .055, .16]]) {
-    playTone(audio, at, frequency, amplitude, duration);
+    playTone(audio.context, audio.reversalOutput, at, frequency, amplitude, duration);
   }
 }
 
-function playTone(audio, at, frequency, amplitude, duration) {
-  const ctx = audio.context;
+function playTone(ctx, output, at, frequency, amplitude, duration) {
   const carrier = ctx.createOscillator(), envelope = ctx.createGain();
   carrier.frequency.value = frequency;
   envelope.gain.setValueAtTime(.0001, at);
   envelope.gain.exponentialRampToValueAtTime(amplitude, at + .004);
   envelope.gain.exponentialRampToValueAtTime(.0001, at + duration);
-  carrier.connect(envelope).connect(audio.gain);
+  carrier.connect(envelope).connect(output);
   carrier.onended = () => { carrier.disconnect(); envelope.disconnect(); };
   carrier.start(at);
   carrier.stop(at + duration);
@@ -79,7 +78,7 @@ function ringPhone(audio, rising, at) {
     const source = audio.context.createBufferSource();
     source.buffer = audio.phoneBuffer;
     source.playbackRate.value = rising ? 1.04 : .96;
-    source.connect(audio.gain);
+    source.connect(audio.imbalanceOutput);
     source.onended = () => source.disconnect();
     source.start(at);
     return;
@@ -88,15 +87,15 @@ function ringPhone(audio, rising, at) {
   const base = rising ? 940 : 840;
   for (let strike = 0; strike < 10; strike++) {
     const time = at + strike * .055;
-    playTone(audio, time, base, .32, .065);
-    playTone(audio, time, base * 2.47, .19, .075);
+    playTone(audio.context, audio.imbalanceOutput, time, base, .32, .065);
+    playTone(audio.context, audio.imbalanceOutput, time, base * 2.47, .19, .075);
   }
 }
 
 export function ringTradeAlerts(audio, trade, delayMS) {
   if (!audio.ready || !audio.enabled || audio.context.state !== 'running') return;
   if (trade.reversal) ringReversal(audio, delayMS);
-  if (trade.imbalance) {
+  if (trade.imbalance && audio.imbalanceOutput) {
     const at = audio.context.currentTime + delayMS / 1000;
     ringPhone(audio, trade.imbalance.extreme < trade.imbalance.open, at);
   }

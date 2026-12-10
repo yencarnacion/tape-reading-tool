@@ -82,6 +82,7 @@
           <nav class="market-chart-tabs" aria-label="Market chart controls">
             <button id="minuteChartTab" class="active" type="button" aria-pressed="true">1 MIN</button>
             <button id="dailyChartTab" type="button" aria-pressed="false">90 DAY</button>
+            <button id="indicatorsButton" type="button" popovertarget="indicatorPanel" aria-controls="indicatorPanel" title="Choose which chart indicators and their sounds are on" disabled>INDICATORS</button>
             <button id="fiveMinuteBoxesButton" class="active" type="button" aria-label="Five-minute range boxes" aria-pressed="true" title="5-minute high–low range. ○ Left tick marks the open. ● Right tick marks the close. Hover inside a box to highlight it and read both prices. Solid blue rises, dashed amber falls, dotted gray is flat.">5m BOXES ON</button>
             <button id="gexbotButton" type="button" aria-pressed="true" title="Gexbot expiry levels and classified delta flow">GB ON</button>
             <select id="gexbotScope" aria-label="Gexbot expiry scope"><option value="both">Near + next</option><option value="gex_zero">Nearest</option><option value="gex_one">Next</option><option value="gex_full">0–90D</option></select>
@@ -224,6 +225,12 @@
       <span id="streamText">0 PRINTS</span>
     </footer>
   </main>
+
+  <div id="indicatorPanel" popover role="group" aria-labelledby="indicatorPanelTitle">
+    <strong id="indicatorPanelTitle">Chart markers &amp; sounds</strong>
+    <label class="switch-row"><span>Spring / Upthrust triangles</span><input type="checkbox" role="switch" data-indicator="showReversals"><i aria-hidden="true"></i><span class="indicator-state" aria-hidden="true"></span></label>
+    <label class="switch-row"><span>Imbalance wicks</span><input type="checkbox" role="switch" data-indicator="showImbalanceWicks"><i aria-hidden="true"></i><span class="indicator-state" aria-hidden="true"></span></label>
+  </div>
 
   <div id="chartLineStyle" class="chart-line-style" popover aria-label="Line style">
     <strong data-style-target>New line style</strong>

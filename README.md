@@ -495,6 +495,12 @@ Validation: `node scripts/momentum-context-check.mjs` and `CHROME=/path/to/chrom
 
 On the **1 MIN** chart, **5m BOXES** groups candles into five-minute periods aligned to the clock (for example, 09:55 through 09:59 ET). The outline marks the five-minute high and low. The hollow left tick marks the open and the filled right tick marks the close. Both sit at their exact prices, with a light tint between them. Hover anywhere inside a box to thicken its border and see both prices in the chart legend. A rising period has a solid blue outline, a falling period has a dashed amber outline, and a flat period has a dotted gray outline. The current box grows with the tape in live and replay. The overlay starts enabled, and the chart remembers your choice.
 
+On the **1 MIN** chart, click **INDICATORS** beside **90 DAY** to switch
+**Spring / Upthrust triangles** and **Imbalance wicks** independently. Each
+switch controls its chart markings and its alert sound in live and replay.
+Both start on. The browser remembers your choices across tickers and reloads.
+**SOUND OFF** mutes all audio. Press **Esc** or click outside to close the panel.
+
 ### Imbalance wicks
 
 The **1 MIN** chart highlights a shallow pullback that reclaims the new candle’s open. Any immediately preceding up or down candle (C1) qualifies, regardless of body size. After an up C1, the first move away from C2’s open must be down. Its low must stay at or above C1’s close minus 15% of C1’s body. The first trade back **at or above C2’s open** confirms a bullish wick. A down C1 mirrors the rule with an initial rise and a trade back at or below the open. An exact 15% retracement and a reclaim exactly 15 seconds after the minute starts both qualify.
