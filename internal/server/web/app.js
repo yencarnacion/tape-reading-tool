@@ -1,3 +1,4 @@
+import { installPlan, drawSignalLevels } from './signal-plan.js';
 import { ExpectedMoveSource, drawOpening, openingText } from './expected-move.js';
 import { drawReversals, reversalDescription, loadImbalancePhone, ringTradeAlerts } from './reversal-alerts.js';
 import { rememberWick, drawImbalanceWicks } from './imbalance-wicks.js';
@@ -322,6 +323,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   }
 
   const audio = new TapeAudio();
+  const plan=installPlan(state,audio,lastPriceEligible);
   const context = elements.chart.getContext('2d', { alpha: false, desynchronized: true });
   const replayContext = elements.replayChart.getContext('2d', { alpha: false, desynchronized: true });
   const dayContext = elements.dayContextCanvas.getContext('2d', { alpha: false, desynchronized: true });
@@ -496,6 +498,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       handleMessage(message);
     };
     socket.onclose = () => {
+      plan.hide();
       if (state.ws !== socket) return;
       setConnection({ state: 'reconnecting', connected: false });
       state.reconnectTimer = setTimeout(connect, state.reconnectDelay);
@@ -583,7 +586,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       const nextSymbol = snapshot.symbol || message.symbol;
       const symbolChanged = nextSymbol !== state.symbol;
       if (symbolChanged || generationChanged) clearCrosshairs();
-      state.symbol = nextSymbol;
+      plan.hide();state.symbol = nextSymbol;
       void updateCompanyName(nextSymbol);
       state.alertContext = message.alert_context || null;
       // A scale from the previous ticker makes the new chart appear to ease or
@@ -635,7 +638,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         state.quote = snapshot.quote || {};
       }
       state.history = snapshot.history || [];
-      state.status = snapshot.status || {};
+      plan.reset();state.status = snapshot.status || {};
       if (state.status.mode === 'replay') syncServerClock(message.server_time_ms);
       state.marketChartEnabled = state.status.mode === 'replay' || message.market_chart === true;
       state.xtraEnabled = message.xtra === true;
@@ -716,6 +719,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       }
       if (message.dropped) state.dropped += message.dropped;
       if (trades.length) {
+        if(message.dropped)plan.reset();else plan.prints(trades);
         observeReceiptClock(trades);
         ingestTrades(trades);
       }
@@ -724,6 +728,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       return;
     }
     if (message.type === 'status') {
+      if(!message.status?.connected)plan.reset();
       if (message.symbol === state.symbol && message.generation === state.streamGeneration && message.reversal_status) {
         $('reversalStatus').textContent = message.reversal_status;
       }
@@ -755,6 +760,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         // The panel lifecycle already receives the authoritative clock through
         // the animation frame, which knows to freeze a paused replay, so a
         // heartbeat must not be reported to panels as a mode change.
+        if(recovered)plan.reset();
         if (recovered || message.status.mode !== previousMode || message.status.state !== previousState) {
           panelEvent({ type: 'modeChanged', mode: message.status.mode, status: { ...message.status }, clockUS: serverNowUS(performance.now()) });
         }
@@ -1120,12 +1126,16 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   window.__tapeReadingScale = updatePriceScale;
 
   function drawTradingPositionLevels(chartContext, priceY, minimum, maximum, left, right, priceTop, priceBottom, background) {
-    if (state.tradingPosition?.symbol !== state.symbol) return;
+    const v=state.signalView;
+    if(!state.rewind.active && v?.symbol===state.symbol && (state.status?.mode==='replay')===(v.phase==='Historical')){
+      drawSignalLevels(chartContext,v,priceY,minimum,maximum,left,right,priceTop,priceBottom,state.status?.mode==='replay'?null:state.tradingPosition,chartContext===replayContext?elements.dayContext:null);
+    }
+    if (state.status?.mode==='replay'||state.rewind.active||state.tradingPosition?.symbol !== state.symbol) return;
     const position = state.tradingPosition;
     const levels = [
       { price: Number(position.average_cost), color: '#58c8e8', dash: [], label: `AVG ${formatPrice(position.average_cost)} · ${Math.abs(Number(position.shares))} SH` },
       { price: Number(position.stop), color: '#ff6b76', dash: [5, 4], label: `STOP ${formatPrice(position.stop)}` },
-    ].filter((level) => level.price > 0);
+    ].filter((level) => level.price > 0 && !(v?.phase?.startsWith('Open')&&v.symbol===state.symbol&&level.price===v.effective&&level.label.startsWith('STOP')));
     const edgeCounts = { above: 0, below: 0 };
     for (const level of levels) {
       const edge = level.price > maximum ? 'above' : level.price < minimum ? 'below' : '';
@@ -1297,7 +1307,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       context.stroke();
     });
 
-    if (target.showTradingPosition) drawTradingPositionLevels(context, priceY, minimum, maximum, left, right, priceTop, priceBottom, target.background);
+
 
     }
     drawPaneBorder(deltaTop, deltaBottom, 'VOLUME DELTA', formatSigned(visible[visible.length - 1].delta));
@@ -1345,6 +1355,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     context.textBaseline = 'middle';
     context.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     context.fillText(formatPrice(last.close), right + 4, currentY);
+    if (target.showTradingPosition) drawTradingPositionLevels(context, priceY, minimum, maximum, left, right, priceTop, priceBottom, target.background);
 
     }
     target.setDeltaMetrics(maxDelta, minDelta, maxDeltaDollars, minDeltaDollars);
@@ -1869,7 +1880,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       drawXtraLevels(xtraLevels, priceY, left, right, rightAxis, top, priceBottom);
     }
 
-    drawTradingPositionLevels(replayContext, priceY, minimum, maximum, left, right, top, priceBottom, '#0c0f13');
+
     drawGEXOverlayLabels(replayContext, gexOverlayGeometry);
     gexbotGeometry=GexbotContext.draw(replayContext,gexbotView,{left,right,top,bottom:priceBottom,priceY});
     gexDrawnResult = gexOverlay.result;
@@ -1960,6 +1971,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
         drawImbalanceWicks(replayContext, state.imbalanceWicks, visible, xAt, priceY, boxPlot, state.reversalGeometry);
       }
     }
+    drawTradingPositionLevels(replayContext, priceY, minimum, maximum, left, right, top, priceBottom, '#0c0f13');
     updateGEXHover();
     state.dirtyReplayChart = Boolean(state.minuteScale.contracting);
 
@@ -2782,6 +2794,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       if (!response.ok) return;
       const payload = await response.json();
       const control = payload.control || {};
+      if(state.status?.mode==='replay')plan.history(control);
       const audioEnabled = state.settings?.audio?.enabled !== false;
       const badge = externalBadge(control, audio.ready, audioEnabled, state.symbol);
       elements.externalReplayBadge.hidden = !badge.visible;

@@ -1006,3 +1006,21 @@ func TestSupersededCueNeverPublishes(t *testing.T) {
 		t.Fatalf("replay position = %d", positionUS)
 	}
 }
+
+func TestHistoricalSignalsReview(t *testing.T) {
+	f := newExternalFixture(t, nil)
+	cue := f.cue("AAPL", 1, 10*time.Second, false, 1)
+	cue["controller_id"] = "signals-review"
+	cue["review"] = map[string]any{"side": 1, "entry": 100, "stop": 99}
+	if r := f.control(t, cue, nil, ""); r.Code != 200 || f.replay.Status().State != "paused" || len(f.store.Snapshot("AAPL", 0).Trades) != 11 {
+		t.Fatalf("review: %d", r.Code)
+	}
+	if levels := f.server.externalStatus()["control"].(externalReplayState).Review; levels == nil || levels.Entry != 100 || levels.Stop != 99 {
+		t.Fatal("missing review levels")
+	}
+	cue["sequence"] = 2
+	cue["playing"] = true
+	if r := f.control(t, cue, nil, ""); r.Code != 409 {
+		t.Fatal("review cannot play")
+	}
+}

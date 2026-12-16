@@ -530,3 +530,25 @@ The detector warms from recorded ticks on replay seeks and never uses future
 candles. See [the method, controls and validation](docs/ABSORPTION.md).
 
 **0DTE expected move.** Tape reads the selected ticker’s opening and remaining moves through the stock gateway configured by `MARKET_DATA_GATEWAY_URL` and its optional bearer token. The gateway owns the upstream Market Regime address. The same route serves live and replay requests. The one-minute chart’s **0DTE** button toggles the selected ticker’s fixed opening high and low. Dashed purple lines show the levels and arrows identify levels outside the visible price scale. **0DTE remaining** in the ADR panel shows the current dollar and percentage estimate, the implied price range and the New York quote time. This uses Ethan's Alpaca OPRA integration independently of the optional Massive IV panel. A historical opening budget limit affects only the opening range. Replay requests use the playback timestamp; an unrecorded remaining move is labeled. A disabled or unavailable integration leaves the rest of the tape operational.
+
+## DaiDai Signals overlays
+
+Use `./go-chart.sh` and select a current setup in the native DaiDai Signals
+tab. Solid coral STOP and dashed mint TAKE PROFIT +1R use the same price
+axis as candles and ticks. Left labels move around the Daily Map. Arrows
+indicate offscreen levels. The small shared scale also works without bars.
+This follows [Cleveland and McGill on graphical perception](https://www.sciencedirect.com/science/article/pii/S0020737386800190)
+and [WCAG guidance on redundant cues](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html).
+
+Signals only shows the reference and a cent-rounded stop without YTT.
+A YTT draft reflects stop edits against the fixed reference. A confirmed
+position uses its average fill and initial planned risk for +1R, with the
+observed protective stop displayed separately. Missing or invalid levels
+pause alerts. Enable Tape sound to hear a register at +1R or a buzzer at
+STOP once per level and phase on fresh last-sale crossings. No sound is
+evidence of a fill. Reconnects, edits and first prints initialize the
+crossing check. **Dismiss plan** removes only the matching pending plan.
+It never cancels a broker order. Select again for a new preview.
+
+For paused historical cues see docs/EXTERNAL_REPLAY_CONTROL.md and
+DaiDai docs/SIGNALS.md. REPLAY references are silent and read-only.

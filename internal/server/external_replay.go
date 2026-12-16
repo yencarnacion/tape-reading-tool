@@ -27,25 +27,31 @@ const (
 	externalStateError     = "error"
 )
 
+type referenceLevels struct {
+	Entry float64 `json:"entry"`
+	Stop  float64 `json:"stop"`
+	Side  int     `json:"side"`
+}
 type externalReplayState struct {
-	Attached            bool           `json:"attached"`
-	ControllerID        string         `json:"controller_id,omitempty"`
-	ControllerSessionID string         `json:"controller_session_id,omitempty"`
-	Sequence            uint64         `json:"sequence"`
-	Generation          uint64         `json:"generation"`
-	Symbol              string         `json:"symbol,omitempty"`
-	TargetUS            int64          `json:"target_us"`
-	Playing             bool           `json:"playing"`
-	Speed               float64        `json:"speed"`
-	FastFollow          bool           `json:"fast_follow"`
-	State               string         `json:"state"`
-	DriftUS             int64          `json:"drift_us"`
-	DriftCorrections    uint64         `json:"drift_corrections"`
-	Cues                uint64         `json:"cues"`
-	LastCueMS           int64          `json:"last_cue_ms"`
-	LastCueRows         int            `json:"last_cue_rows"`
-	Error               string         `json:"error,omitempty"`
-	Missing             []missingRange `json:"missing,omitempty"`
+	Review              *referenceLevels `json:"review,omitempty"`
+	Attached            bool             `json:"attached"`
+	ControllerID        string           `json:"controller_id,omitempty"`
+	ControllerSessionID string           `json:"controller_session_id,omitempty"`
+	Sequence            uint64           `json:"sequence"`
+	Generation          uint64           `json:"generation"`
+	Symbol              string           `json:"symbol,omitempty"`
+	TargetUS            int64            `json:"target_us"`
+	Playing             bool             `json:"playing"`
+	Speed               float64          `json:"speed"`
+	FastFollow          bool             `json:"fast_follow"`
+	State               string           `json:"state"`
+	DriftUS             int64            `json:"drift_us"`
+	DriftCorrections    uint64           `json:"drift_corrections"`
+	Cues                uint64           `json:"cues"`
+	LastCueMS           int64            `json:"last_cue_ms"`
+	LastCueRows         int              `json:"last_cue_rows"`
+	Error               string           `json:"error,omitempty"`
+	Missing             []missingRange   `json:"missing,omitempty"`
 }
 
 type missingRange struct {
@@ -54,20 +60,21 @@ type missingRange struct {
 }
 
 type externalControlRequest struct {
-	AlertContext        *AlertContext `json:"alert_context,omitempty"`
-	ProtocolVersion     int           `json:"protocol_version"`
-	ControllerID        string        `json:"controller_id"`
-	ControllerSessionID string        `json:"controller_session_id"`
-	Sequence            uint64        `json:"sequence"`
-	Action              string        `json:"action"`
-	Symbol              string        `json:"symbol"`
-	Source              string        `json:"source"`
-	Provider            string        `json:"provider"`
-	TargetUS            int64         `json:"target_us"`
-	WarmupStartUS       int64         `json:"warmup_start_us"`
-	RangeEndUS          int64         `json:"range_end_us"`
-	Playing             bool          `json:"playing"`
-	Speed               float64       `json:"speed"`
+	Review              *referenceLevels `json:"review,omitempty"`
+	AlertContext        *AlertContext    `json:"alert_context,omitempty"`
+	ProtocolVersion     int              `json:"protocol_version"`
+	ControllerID        string           `json:"controller_id"`
+	ControllerSessionID string           `json:"controller_session_id"`
+	Sequence            uint64           `json:"sequence"`
+	Action              string           `json:"action"`
+	Symbol              string           `json:"symbol"`
+	Source              string           `json:"source"`
+	Provider            string           `json:"provider"`
+	TargetUS            int64            `json:"target_us"`
+	WarmupStartUS       int64            `json:"warmup_start_us"`
+	RangeEndUS          int64            `json:"range_end_us"`
+	Playing             bool             `json:"playing"`
+	Speed               float64          `json:"speed"`
 }
 
 // uiAudioState is the browser heartbeat. Only the newest report is kept, so a
@@ -184,6 +191,10 @@ func (s *Server) handleExternalReplayControl(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "invalid protocol version or controller sequence", http.StatusBadRequest)
 		return
 	}
+	if v := request.Review; v != nil && (request.ControllerID != "signals-review" || v.Side*v.Side != 1 || v.Side > 1 || v.Side < -1 || v.Entry <= 0 || v.Stop <= 0 || v.Entry >= 1e6 || v.Stop >= 1e6 || float64(v.Side)*(v.Entry-v.Stop) <= 0 || 2*v.Entry <= v.Stop) {
+		http.Error(w, "invalid price references", 400)
+		return
+	}
 	request.Action = strings.ToLower(strings.TrimSpace(request.Action))
 
 	// One control operation runs at a time. Ownership, ordering, and the
@@ -195,6 +206,10 @@ func (s *Server) handleExternalReplayControl(w http.ResponseWriter, r *http.Requ
 	s.externalMu.Lock()
 	current := s.external
 	s.externalMu.Unlock()
+	if request.ControllerID == "signals-review" && (request.Playing || request.Action != "cue" || replay.Status().State == "replaying" || current.Playing) {
+		http.Error(w, "pause Tape to review", 409)
+		return
+	}
 	if current.Attached && current.ControllerSessionID != request.ControllerSessionID {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "another controller session owns external replay",
@@ -367,7 +382,7 @@ func (s *Server) handleExternalReplayControl(w http.ResponseWriter, r *http.Requ
 	}
 	s.externalMu.Lock()
 	s.external = externalReplayState{
-		Attached: true, ControllerID: request.ControllerID, ControllerSessionID: request.ControllerSessionID,
+		Review: request.Review, Attached: true, ControllerID: request.ControllerID, ControllerSessionID: request.ControllerSessionID,
 		Sequence: request.Sequence, Generation: report.Generation, Symbol: request.Symbol,
 		TargetUS: request.TargetUS, Playing: playing, Speed: request.Speed, FastFollow: fast, State: state,
 		DriftCorrections: current.DriftCorrections, Cues: current.Cues + 1,

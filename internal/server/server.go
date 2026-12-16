@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"tape-reading-tool/internal/desk"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -29,6 +30,9 @@ import (
 var webFS embed.FS
 
 type Server struct {
+	deskMu               sync.Mutex
+	choice               desk.Click
+	mirrored             string
 	reversalDailyMu      sync.Mutex
 	reversalDaily        map[string]reversalDailyEntry
 	alertMu              sync.RWMutex
@@ -182,6 +186,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer s.companyReference.Close()
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/desk-plan", s.deskPlan)
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/forecast", s.handleForecast)
 	mux.HandleFunc("/api/panel-data/expected-move", s.handleExpectedMove)
@@ -512,7 +517,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	symbol := s.store.Active()
 	snapshot := s.store.Snapshot(symbol, 1)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": true, "symbol": symbol, "status": snapshot.Status,
+		"desk_token": s.activeChoice(symbol).Token, "ok": true, "symbol": symbol, "status": snapshot.Status,
 		"quote": snapshot.Quote, "last_trade": snapshot.Trades,
 	})
 }
@@ -525,6 +530,7 @@ func (s *Server) handleTicker(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	var request struct {
 		Symbol       string        `json:"symbol"`
+		DeskToken    string        `json:"desk_token"`
 		AlertContext *AlertContext `json:"alert_context,omitempty"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
@@ -547,6 +553,21 @@ func (s *Server) handleTicker(w http.ResponseWriter, r *http.Request) {
 	// manual action had detached, taking control back from the operator.
 	s.externalControlMu.Lock()
 	defer s.externalControlMu.Unlock()
+	var c desk.Click
+	if request.DeskToken != "" {
+		c = desk.Current()
+		if !localDesk(r) || r.Header.Get("Origin") != "" || c.Token != request.DeskToken || c.Symbol != symbol || !c.Fresh(s.now()) {
+			http.Error(w, "selection changed", 409)
+			return
+		}
+		if !s.deskLive() {
+			http.Error(w, "Signals needs live Tape", 409)
+			return
+		}
+	}
+	s.deskMu.Lock()
+	s.choice = c
+	s.deskMu.Unlock()
 	s.detachExternalForManualAction()
 	s.setAlertContext(request.AlertContext)
 	s.store.Activate(symbol)
