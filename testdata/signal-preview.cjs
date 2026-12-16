@@ -26,7 +26,14 @@ await page.addInitScript(()=>{
    return original.call(this,text,x,y,...rest);
  };
  const node=()=>({connect:x=>x,disconnect(){},gain:{setTargetAtTime(){},setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},port:{postMessage(){}}});
- window.AudioContext=class{state='running';currentTime=1;audioWorklet={addModule:async()=>{}};createGain=node;async resume(){} createOscillator(){return {...node(),frequency:{},start(){notes.push(this.frequency.value)},stop(){}}}};
+ window.AudioContext=class{state='running';currentTime=1;audioWorklet={addModule:async()=>{}};sampleRate=48000;
+ createBuffer(channels,length,sampleRate){return new AudioBuffer({numberOfChannels:channels,length,sampleRate})}
+ createBufferSource(){return {...node(),start(){
+   const a=this.buffer.getChannelData(0);
+   const peak=(start,end)=>a.slice(start*48000,end*48000).reduce((m,v)=>Math.max(m,Math.abs(v)),0);
+   notes.push(peak(0,.05)>.05&&peak(.17,.24)>.08&&peak(.45,.55)>.01&&peak(1,1.24)<.005&&peak(0,1.24)<.5?'register':'invalid');
+ }}}
+ createGain=node;async resume(){} createOscillator(){return {...node(),frequency:{},start(){notes.push(this.frequency.value)},stop(){}}}};
  window.AudioWorkletNode=class{constructor(){return node()}};
  window.WebSocket=class {static OPEN=1;readyState=1;constructor(){window.sock=this}send(){} close(){}};
  window.push=m=>window.sock.onmessage({data:JSON.stringify(m)});
@@ -59,9 +66,9 @@ const prints=async(prices,delay=0)=>{
 };
 await prints([273.5],5000);
 await prints([273.1111,272.9112,273.45,273.1,272.8]);
-assert.deepEqual(await page.evaluate(()=>notes),[1400,2093,2637,4186,116,123,233]);
+assert.deepEqual(await page.evaluate(()=>notes),['register',116,123,233]);
 await prints([273.52,272.7]);
-assert.equal(await page.evaluate(()=>notes.length),7);
+assert.equal(await page.evaluate(()=>notes.length),4);
 plan={...plan,token:"long",phase:"YTT draft",idea:{...plan.idea,side:1,stop:272.89,setup:"Backside"},effective:273.04,target:273.2512};
 await page.waitForTimeout(620);
 await prints([273.14]);
@@ -75,10 +82,10 @@ console.log(badges);
 for(const name of ["STOP","TAKE PROFIT"])assert(badges.some(b=>b.text.includes(name)&&b.x<90));
 if(process.env.PREVIEW_DIR)await page.screenshot({path:process.env.PREVIEW_DIR+"/left.png"});
 await prints([273.2512,273.04]);
-assert.equal(await page.evaluate(()=>notes.length),14);
+assert.equal(await page.evaluate(()=>notes.length),8);
 await page.locator("#soundButton").click();
 plan={...plan,token:"muted"};await page.waitForTimeout(500);await prints([273.15,273.9,272.7]);
-assert.equal(await page.evaluate(()=>notes.length),14);
+assert.equal(await page.evaluate(()=>notes.length),8);
 plan={...plan,phase:"YTT draft",note:"Stop missing or on wrong side"};
 await page.waitForTimeout(600);assert.match(await strip.innerText(),/Alerts paused/);
 if(process.env.PREVIEW_DIR)await strip.screenshot({path:process.env.PREVIEW_DIR+"/paused.png"});

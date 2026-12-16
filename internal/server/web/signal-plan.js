@@ -8,17 +8,79 @@ export function crossing(v, last, price) {
   return '';
 }
 function tone(ctx, type, level) {
-  const notes=type==='target'?[[0,1400,.07],[.065,2093,.32],[.08,2637,.27],[.1,4186,.2]]:
-    [[0,116,.69],[0,123,.69],[0,233,.67]];
+  if(type==='target')return register(ctx,level);
+  const notes=[[0,116,.69],[0,123,.69],[0,233,.67]];
   for(const [delay,hz,len] of notes){
     const osc=ctx.createOscillator(), gain=ctx.createGain(), t=ctx.currentTime+delay;
-    osc.type=type==='target'?'sine':'sawtooth'; osc.frequency.value=hz;
+    osc.type='sawtooth'; osc.frequency.value=hz;
     gain.gain.setValueAtTime(.0001,t);
-    gain.gain.linearRampToValueAtTime(level*(type==='target'?.085:.035),t+.006);
-    gain.gain.setValueAtTime(level*.033,t+(type==='target'?.01:len-.06));
+    gain.gain.linearRampToValueAtTime(level*.035,t+.006);
+    gain.gain.setValueAtTime(level*.033,t+len-.06);
     gain.gain.exponentialRampToValueAtTime(.0001,t+len);
     osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+len);
   }
+}
+// One impact sequence, with a shared time origin for the latch and hammer.
+// Render once per context so subsequent crossings need only one source node.
+const registers=new WeakMap();
+function register(ctx,level){
+  let buffer=registers.get(ctx);
+  if(!buffer){
+    const rate=ctx.sampleRate;
+    buffer=ctx.createBuffer(1,Math.ceil(rate*1.24),rate);
+    const wave=buffer.getChannelData(0);
+    let seed=731;
+    function impact(at,hz,amplitude,decay,noise=false){
+      const start=Math.round(at*rate), end=Math.min(wave.length,start+Math.ceil(7*decay*rate));
+      const fall=Math.exp(-1/(rate*decay)),step=2*Math.PI*hz/rate;
+      let low=0;
+      for(let i=start;i<end;i++){
+        let sample;
+        if(noise){
+          seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+          const white=seed/2147483648-1;
+          low+=Math.min(1,step)*(white-low);
+          sample=low;
+        }else sample=Math.sin((i-start)*step);
+        wave[i]+=amplitude*sample*Math.min(1,(i-start)/(rate*.00065),(end-i)/(rate*.015));
+        amplitude*=fall;
+      }
+    }
+    // Heavy key bottoming out, followed by the pawl skating over its teeth.
+    impact(0,215,.125,.023);
+    impact(.002,487,.081,.014);
+    impact(0,4200,.18,.009,true);
+    impact(.031,865,.048,.011);
+    for(const at of [.052,.074,.093,.109,.123]){
+      impact(at,3300,.116,.004,true);
+      impact(at,1360,.039,.006);
+    }
+    // Drawer release and the second, hollow knock of the sliding tray.
+    for(const at of [.136,.274]){
+      impact(at,285,.083,.022);
+      impact(at,634,.048,.016);
+      impact(at,2350,.135,.015,true);
+    }
+    // A single brass bell. Near-coincident modes beat as the higher ones fade.
+    impact(.174,5900,.17,.005,true);
+    for(const [hz,gain,tau] of [[1618,.085,.201],[1622.6,.043,.166],
+      [3029,.046,.112],[4307,.026,.069],[5982,.014,.038]]){
+      impact(.175,hz,gain,tau);
+    }
+    // Loose change bounces against the drawer, well below the struck bell.
+    for(const [at,hz,a] of [[.33,3471,.024],[.386,2749,.021],[.421,3544,.016],
+      [.492,3962,.013],[.514,2808,.012],[.575,3723,.008]]){
+      impact(at,hz,a,.024);
+      impact(at,hz*1.47,a*.65,.014);
+      impact(at,5300,a*2,.006,true);
+    }
+    registers.set(ctx,buffer);
+  }
+  const source=ctx.createBufferSource(),gain=ctx.createGain();
+  source.buffer=buffer;
+  gain.gain.setValueAtTime(level,ctx.currentTime);
+  source.connect(gain).connect(ctx.destination);
+  source.start();
 }
 const money=p=>p>0?Number(p.toFixed(4)).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4}):'—';
 const fingerprint=v=>v&&[v.token,v.phase,v.effective,v.reference,v.target,v.note].join('/');
