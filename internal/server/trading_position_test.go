@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"tape-reading-tool/internal/tape"
 	"testing"
 )
 
@@ -100,5 +102,88 @@ func TestPositionBridgeDoesNotFollowRedirects(t *testing.T) {
 	(&Server{}).handleTradingPosition(w, r)
 	if w.Code != 200 || calls != 0 || w.Body.String() != "{\"available\":false}\n" {
 		t.Fatal("position redirect was not refused")
+	}
+}
+
+func TestStopDraftBridge(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"mode":"live","SelectedSymbol":"TEST","long_entry_stop":"99.25","short_entry_stop":"100.52","manual_stop_preview":"101.67","ManagedSymbol":"OTHER","Position":{"symbol":"OTHER","quantity":-5,"average_price":"101"},"AccountMasked":"secret"}`))
+	}))
+	defer upstream.Close()
+	t.Setenv("TAPE_POSITION_STATUS_URL", upstream.URL)
+	for _, tc := range []struct{ mode, symbol, want string }{
+		{"live", "TEST", `"draft_stops":{"long":99.25,"short":100.52}`},
+		{"massive", "OTHER", `"draft_stops":{"edit":101.67}`},
+		{"massive", "UNRELATED", ""}, {"replay", "TEST", ""}, {"demo", "TEST", ""},
+	} {
+		st := tape.NewStore(tc.symbol, 100, 4)
+		st.SetStatus(tape.FeedStatus{Mode: tc.mode, Connected: true})
+		req := httptest.NewRequest("GET", "http://127.0.0.1:8097/api/trading-position", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		(&Server{store: st}).handleTradingPosition(w, req)
+		got := w.Body.String()
+		if strings.Contains(got, "secret") || strings.Contains(got, "draft_stops") != (tc.want != "") || !strings.Contains(got, tc.want) {
+			t.Fatalf("%+v: %s", tc, got)
+		}
+	}
+}
+
+func TestDemoStopsOnCurrentChartWithoutSignalOrPosition(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"mode":"demo","state":"DISARMED","SelectedSymbol":"SNDK","long_entry_stop":"91.000000","short_entry_stop":"95.000000","Position":null}`))
+	}))
+	defer upstream.Close()
+	t.Setenv("TAPE_POSITION_STATUS_URL", upstream.URL)
+	st := tape.NewStore("SNDK", 100, 4)
+	s := &Server{store: st}
+	for _, tc := range []struct {
+		feed, mode      string
+		connected, want bool
+	}{
+		{"live", "live", true, true}, {"massive", "massive", true, true}, {"demo", "demo", true, true},
+		{"live", "live", false, false}, {"replay", "replay", true, false}, {"live", "render", true, false},
+	} {
+		s.SetMode(tc.mode)
+		st.SetStatus(tape.FeedStatus{Mode: tc.feed, Connected: tc.connected})
+		req := httptest.NewRequest("GET", "http://127.0.0.1:8097/api/trading-position", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		s.handleTradingPosition(w, req)
+		got := w.Body.String()
+		if !strings.Contains(got, `"source_mode":"demo"`) || strings.Contains(got, `"draft_stops"`) != tc.want ||
+			tc.want && (!strings.Contains(got, `"draft_stops":{"long":91,"short":95}`) || !strings.Contains(got, `"draft_symbol":"SNDK"`)) {
+			t.Fatalf("%+v: %s", tc, got)
+		}
+	}
+}
+
+func TestLocalProfitLevelsAreScopedAndSessionOnly(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"mode":"demo","SelectedSymbol":"TEST","AccountMasked":"private","take_profits":[
+			{"symbol":"TEST","price":"101.25","side":"LONG","state":"DRAFT","client":"private"},
+			{"symbol":"TEST","price":"98.00","side":"SHORT","state":"DRAFT"},
+			{"symbol":"HOLD","price":"199","side":"SHORT","state":"ACTIVE"},
+			{"symbol":"HOLD","price":"9","side":"LONG","state":"DRAFT"},
+			{"symbol":"BAD","price":"123","side":"SHORT","state":"EXPIRED"}
+		]}`))
+	}))
+	defer upstream.Close()
+	t.Setenv("TAPE_POSITION_STATUS_URL", upstream.URL)
+	for _, tc := range []struct{ symbol, mode, want string }{
+		{"TEST", "massive", `"take_profits":{"long":{"price":101.25,"state":"DRAFT"},"short":{"price":98,"state":"DRAFT"}}`},
+		{"HOLD", "live", `"take_profits":{"short":{"price":199,"state":"ACTIVE"}}`},
+		{"TEST", "replay", ""}, {"BAD", "live", ""}, {"OTHER", "live", ""},
+	} {
+		st := tape.NewStore(tc.symbol, 100, 4)
+		st.SetStatus(tape.FeedStatus{Mode: tc.mode, Connected: true})
+		req := httptest.NewRequest("GET", "http://127.0.0.1:8097/api/trading-position", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		(&Server{store: st}).handleTradingPosition(w, req)
+		got := w.Body.String()
+		if strings.Contains(got, "private") || strings.Contains(got, "draft_stops") || strings.Contains(got, "take_profits") != (tc.want != "") || !strings.Contains(got, tc.want) || !strings.Contains(got, `"source_mode":"demo"`) {
+			t.Fatalf("%+v: %s", tc, got)
+		}
 	}
 }

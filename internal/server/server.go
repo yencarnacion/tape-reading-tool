@@ -292,6 +292,17 @@ func (s *Server) handleTradingPosition(w http.ResponseWriter, r *http.Request) {
 	}
 	defer response.Body.Close()
 	var status struct {
+		SelectedSymbol string
+		LongStop       jsonNumber `json:"long_entry_stop"`
+		ShortStop      jsonNumber `json:"short_entry_stop"`
+		Preview        jsonNumber `json:"manual_stop_preview"`
+		Targets        []struct {
+			Symbol string     `json:"symbol"`
+			Side   string     `json:"side"`
+			Price  jsonNumber `json:"price"`
+			State  string     `json:"state"`
+		} `json:"take_profits"`
+		Mode          string `json:"mode"`
 		ManagedSymbol string
 		Position      *struct {
 			Symbol       string     `json:"symbol"`
@@ -306,15 +317,74 @@ func (s *Server) handleTradingPosition(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"available": false})
 		return
 	}
-	if status.Position == nil || status.Position.Quantity == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"available": true, "symbol": status.ManagedSymbol})
-		return
+	levels := map[string]any{"available": true, "symbol": status.ManagedSymbol}
+	if pos := status.Position; pos != nil && pos.Quantity != 0 {
+		levels["symbol"] = pos.Symbol
+		levels["shares"] = pos.Quantity
+		levels["average_cost"] = float64(pos.AveragePrice)
+		levels["stop"] = 0
+		if status.Stop != nil {
+			levels["stop"] = float64(status.Stop.StopPrice)
+		}
 	}
-	stop := jsonNumber(0)
-	if status.Stop != nil {
-		stop = status.Stop.StopPrice
+	// An entry draft belongs to the selected ticker, not necessarily the
+	// managed position. Keep simulated prices clearly identified on the chart.
+	if status.Mode == "demo" || status.Mode == "shadow" || status.Mode == "simulation" {
+		levels["source_mode"] = status.Mode
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"available": true, "symbol": status.Position.Symbol, "shares": status.Position.Quantity, "average_cost": float64(status.Position.AveragePrice), "stop": float64(stop)})
+	if s.store != nil && localDesk(r) && s.acceptStopDrafts(status.Mode) {
+		active := s.store.Active()
+		drafts := map[string]float64{}
+		if active != "" && status.SelectedSymbol == active {
+			if status.LongStop > 0 {
+				drafts["long"] = float64(status.LongStop)
+			}
+			if status.ShortStop > 0 {
+				drafts["short"] = float64(status.ShortStop)
+			}
+		}
+		if pos := status.Position; pos != nil && pos.Quantity != 0 && pos.Symbol == active && status.Preview > 0 {
+			drafts["edit"] = float64(status.Preview)
+		}
+		if len(drafts) > 0 {
+			levels["draft_symbol"] = active
+			levels["draft_stops"] = drafts
+		}
+		// These are local YTT instructions. Pass only the visible levels,
+		// independently of the managed position and any Signals plan.
+		targets := map[string]map[string]any{}
+		for _, t := range status.Targets {
+			if active == "" || t.Symbol != active || t.Price <= 0 || (t.Side != "LONG" && t.Side != "SHORT") {
+				continue
+			}
+			switch t.State {
+			case "DRAFT":
+				if status.SelectedSymbol != active {
+					continue
+				}
+			case "ACTIVE", "PENDING", "PAUSED", "WAITING_QUOTE", "REVIEW":
+			default:
+				continue
+			}
+			targets[strings.ToLower(t.Side)] = map[string]any{"price": float64(t.Price), "state": t.State}
+		}
+		if len(targets) > 0 {
+			levels["draft_symbol"] = active
+			levels["take_profits"] = targets
+		}
+	}
+	writeJSON(w, http.StatusOK, levels)
+}
+
+func (s *Server) acceptStopDrafts(source string) bool {
+	status := s.store.Status()
+	if !status.Connected || s.mode == "replay" || s.mode == "render" {
+		return false
+	}
+	if status.Mode == "demo" {
+		return source == "demo"
+	}
+	return s.deskLive() && (source == "live" || source == "demo" || source == "shadow" || source == "simulation")
 }
 
 func (s *Server) SetMode(mode string) { s.mode = strings.ToLower(mode) }

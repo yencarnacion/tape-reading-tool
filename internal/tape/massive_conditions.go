@@ -98,7 +98,7 @@ func SetMassiveConditions(table ConditionTable) bool {
 	return true
 }
 func MassiveTradeFlags(conditions string) uint8 {
-	return massiveTradeFlags(conditions, false)
+	return massiveTradeFlags(conditions, false, false)
 }
 
 // MassiveIntradayFlags distinguishes extended-session candles from the
@@ -115,10 +115,10 @@ func MassiveIntradayFlags(conditions string, marketTime time.Time) uint8 {
 		session := marketcalendar.EquitySession(day)
 		extended = session.Contains(et) && !marketcalendar.RegularSession(day).Contains(et)
 	}
-	return massiveTradeFlags(conditions, extended)
+	return massiveTradeFlags(conditions, extended, true)
 }
 
-func massiveTradeFlags(conditions string, extended bool) uint8 {
+func massiveTradeFlags(conditions string, extended, intraday bool) uint8 {
 	flags := uint8(RulesPresent | PriceOpenClose | PriceHighLow | TradeVolume | PriceLast)
 	rules := massiveConditions.Load().(map[int32]uint8)
 	for _, raw := range strings.Split(conditions, ",") {
@@ -132,6 +132,18 @@ func massiveTradeFlags(conditions string, extended bool) uint8 {
 		} // unknown must not create a spike
 		if extended && code == 12 {
 			r |= PriceOpenClose | PriceHighLow
+		}
+		if intraday {
+			// Consolidated session highs/lows can include reports priced at
+			// another time, e.g. 12,22 (Form T + Prior Reference Price).
+			// They are not a price for this candle or LAST. Preserve the
+			// provider's volume rule and intersect *all* modifiers.
+			switch code {
+			case 5, 13, 30, 31, 32, 33: // late / sold out of sequence
+				r &^= PriceOpenClose | PriceHighLow | PriceLast
+			case 10, 22, 38: // derivative, prior reference, corrected close
+				r &^= PriceOpenClose | PriceHighLow | PriceLast
+			}
 		}
 		flags &= r
 	}

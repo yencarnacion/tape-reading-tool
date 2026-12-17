@@ -87,6 +87,30 @@ func TestRecordedPremarketCandlesAndRewind(t *testing.T) {
 	}
 }
 
+func TestPriorReferenceNeverSetsRecordedWick(t *testing.T) {
+	db := testDatabase(t)
+	ctx := context.Background()
+	start := time.Date(2026, 12, 17, 22, 34, 0, 0, time.UTC).UnixMicro()
+	var records []TradeRecord
+	for i, v := range []struct {
+		p, z float64
+		c    string
+	}{{96.55, 85146, "12,22"}, {91.13, 100, "12"}, {91.21, 100, "12"}, {90.80, 100, "12"}, {91.15, 100, "12"}, {85, 200, "22,12"}} {
+		records = append(records, TradeRecord{Symbol: "SNDK", EventUS: start + int64(i)*1000, MarketTimeUS: start + int64(i)*1000, Price: v.p, Size: v.z, Conditions: v.c, Source: "live", Provider: "massive"})
+	}
+	if err := db.InsertTrades(ctx, records); err != nil {
+		t.Fatal(err)
+	}
+	bars, err := db.MinuteBars(ctx, "SNDK", "live", "massive", start, start+59e6)
+	if err != nil || len(bars) != 1 {
+		t.Fatal(bars, err)
+	}
+	b := bars[0]
+	if b.Open != 91.13 || b.High != 91.21 || b.Low != 90.80 || b.Close != 91.15 || b.Volume != 85746 {
+		t.Fatalf("prior reference affected intraday price or lost volume: %+v", b)
+	}
+}
+
 func TestRecordedMassiveCandlesRespectPerFieldRules(t *testing.T) {
 	db := testDatabase(t)
 	ctx := context.Background()
@@ -106,11 +130,11 @@ func TestRecordedMassiveCandlesRespectPerFieldRules(t *testing.T) {
 		t.Fatal(bars, err)
 	}
 	b := bars[0]
-	if b.Open != 75 || b.High != 76 || b.Low != 74 || b.Close != 76 || b.Volume != 501 {
+	if b.Open != 75 || b.High != 76 || b.Low != 75 || b.Close != 76 || b.Volume != 501 {
 		t.Fatalf("special report corrupted candle: %+v", b)
 	}
 	stats, err := db.EligibleSessionTradeStats(ctx, "PCVX", "live", "massive", start, start+59e6, start+59e6)
-	if err != nil || stats.Open != 75 || stats.High != 76 || stats.Low != 74 || stats.Last != 76 {
+	if err != nil || stats.Open != 75 || stats.High != 76 || stats.Low != 75 || stats.Last != 76 {
 		t.Fatal(stats, err)
 	}
 	rows, err := db.Events(ctx, "PCVX", "live", "massive", start, start+59e6)
@@ -118,7 +142,7 @@ func TestRecordedMassiveCandlesRespectPerFieldRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	want := []uint8{28, 31, 12, 14, 31, 8}
+	want := []uint8{28, 31, 12, 12, 31, 8}
 	i := 0
 	for rows.Next() {
 		e, err := ScanEvent(rows)

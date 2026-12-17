@@ -88,6 +88,9 @@ export function installPlan(state,audio,eligible){
   const root=document.querySelector('#signalPlan');
   const [label,details,levels,now,button]=root.children;
   let current, last, seq=0, when=0, checked=0, dismissed='', revision=0;
+  const hasTarget=v=>state.stopDrafts?.symbol===v.symbol &&
+    state.stopDrafts.generation===state.streamGeneration && performance.now()-state.stopDrafts.received<1500 &&
+    state.stopDrafts.prices?.targets?.[v.idea?.side===-1?'short':'long'];
   function reset(){last=undefined;when=Date.now();seq=Number.MAX_SAFE_INTEGER}
   function overlay(v){
     if(fingerprint(state.signalView)!==fingerprint(v)){
@@ -140,6 +143,9 @@ export function installPlan(state,audio,eligible){
       const v=await read();
       if(rev!==revision)return;
       if(!v||v.symbol!==state.symbol||dismissed===v.token)return hide();
+      // A manual edit supersedes the old signal. Keep the amber draft and
+      // broker stop, and retire the signal target and threshold sounds.
+      if(hasTarget(v)||v.phase==='Manual stop'||(!v.idea&&state.stopDrafts?.symbol===v.symbol))return hide();
       if(!live()||fingerprint(v)!==fingerprint(current)||Date.now()-checked>1500)reset();
       current=v;checked=Date.now();root.hidden=false;display(v);
       if(!live()){now.textContent='Feed offline · Alerts paused';overlay(null)}
@@ -177,7 +183,7 @@ export function installPlan(state,audio,eligible){
     details.textContent='Historical decision · no orders';now.textContent='Alerts paused';
     levels.hidden=false;scale(v,null);
   },prints(trades){
-    if(!current||current.symbol!==state.symbol||!live()||Date.now()-checked>1500)return reset();
+    if(!current||current.symbol!==state.symbol||hasTarget(current)||!live()||Date.now()-checked>1500)return reset();
     for(const trade of trades){
       const t=Number(trade.t),price=Number(trade.p),age=Date.now()-t;
       if(!eligible(trade)||!Number.isFinite(t)||!(price>0)||t<when||(t===when&&!(trade.s>seq))||(seq!==Number.MAX_SAFE_INTEGER&&trade.s<=seq)||age>2000||age< -250)continue;
@@ -189,27 +195,67 @@ export function installPlan(state,audio,eligible){
 
 // Price geometry belongs to the chart. Shift labels, never the underlying
 // levels. A price outside the viewport only gets an arrow, never a fake line.
-export function drawSignalLevels(ctx,v,y,min,max,left,right,top,bottom,position,inset){
-  if(!v?.target||v.note||right-left<100||bottom-top<42||!(max>min))return;
-  if(position?.symbol===v.symbol&&!v.phase.startsWith('Open'))return;
-  const rows=[
-    {price:v.effective,color:'#ff907e',text:'STOP',dash:[]},
-    {price:v.target,color:'#68ffcf',text:'TAKE PROFIT +1R',dash:[10,5]}
-  ].sort((a,b)=>b.price-a.price);
+export function drawSignalLevels(ctx,v,y,min,max,left,right,top,bottom,position,inset,drafts){
+  if(right-left<100||bottom-top<42||!(max>min))return;
+  const rows=[];
+  const badge=mode=>({demo:'DEMO ',shadow:'SHADOW ',simulation:'SIM '})[mode]||'';
+  const explicit=drafts?.targets?.[v?.idea?.side===-1?'short':'long'];
+  if(v?.target&&!v.note && !explicit && (position?.symbol!==v.symbol || v.phase.startsWith('Open'))){
+    rows.push({price:v.effective,color:'#ff907e',text:'STOP',dash:[]},
+      {price:v.target,color:'#68ffcf',text:'TAKE PROFIT +1R',dash:[10,5]});
+  }
+  // Display-only. Drafts never participate in signal crossings, targets or fills.
+  for(const [key,label] of [['edit','EDIT'],['long','LONG'],['short','SHORT']]){
+    const price=drafts?.[key];
+    if(!Number.isFinite(price)||price<=0||price===Number(position?.stop)||
+       rows.some(r=>r.price===price && r.text!=='TAKE PROFIT +1R')) continue;
+    const mode=badge(drafts.mode);
+    rows.push({price,color:'#ffce74',text:mode+label+' STOP DRAFT',width:3,dash:[]});
+  }
+  // A local target is never a broker order or a Signals +1R alert. Pair
+  // the color with a distinct dash, state, side and execution quote.
+  for(const side of ['long','short']){
+    const t=drafts?.targets?.[side];
+    if(!Number.isFinite(t?.price)||t.price<=0)continue;
+    const condition=side==='long'?'BID ≥':'ASK ≤';
+    const state=({DRAFT:'DRAFT',PENDING:'PENDING',ACTIVE:'ACTIVE',PAUSED:'PAUSED',
+      WAITING_QUOTE:'WAITING',REVIEW:'REVIEW'})[t.state];
+    if(!state)continue;
+    const paused=['REVIEW','PAUSED','WAITING_QUOTE'].includes(t.state);
+    rows.push({price:t.price,color:paused?'#d7c6ff':'#61f4bc',
+      text:badge(drafts.mode)+side.toUpperCase()+' TAKE PROFIT · '+state+' · '+condition,
+      width:3,dash:[15,6]});
+  }
+  // While editing, lay out the broker labels and the draft together. The
+  // two prices may be just a cent apart, especially on a small tick chart.
+  const includePosition=!!(drafts&&position);
+  if(includePosition){
+    const average=Number(position.average_cost),stop=Number(position.stop);
+    const mode=badge(position.source_mode);
+    if(average>0)rows.push({price:average,color:'#58c8e8',text:mode+'AVG',dash:[],suffix:' · '+Math.abs(position.shares)+' SH'});
+    if(stop>0&&!rows.some(r=>r.price===stop&&r.text==='STOP'))
+      rows.push({price:stop,color:'#ff6b76',text:mode+'STOP',dash:[5,4]});
+  }
+  if(!rows.length)return;
+  rows.sort((a,b)=>b.price-a.price);
   const clamp=n=>Math.min(bottom-10,Math.max(top+10,n));
   const ys=rows.map(r=>clamp(y(r.price)));
-  ys[1]=Math.max(ys[1],ys[0]+21);
-  if(ys[1]>bottom-10){ys[1]=bottom-10;ys[0]=ys[1]-21}
+  const gap=Math.min(21,(bottom-top-20)/Math.max(1,rows.length-1));
+  for(let i=1;i<ys.length;i++)ys[i]=Math.max(ys[i],ys[i-1]+gap);
+  ys[ys.length-1]=Math.min(ys.at(-1),bottom-10);
+  for(let i=ys.length-2;i>=0;i--)ys[i]=Math.min(ys[i],ys[i+1]-gap);
   ctx.save();
   ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
   ctx.font='bold 12px system-ui';ctx.textBaseline='middle';ctx.textAlign='left';
-  rows.forEach((r,i)=>{
+  const labels=rows.map((r,i)=>{
     const py=y(r.price), edge=r.price>max?'↑ ':r.price<min?'↓ ':'';
-    const tag=(edge+(v.phase==='Historical'?'REPLAY ':'')+r.text);
-    const full=tag+'  '+money(r.price);
-    const text=ctx.measureText(full).width+20<right-left?full:tag;
-    const width=ctx.measureText(text).width+14;
-    let x=left+5;
+    const tag=(edge+(v?.phase==='Historical'?'REPLAY ':'')+r.text);
+    const full=tag+'  '+money(r.price)+(r.suffix||'');
+    const text=ctx.measureText(full).width+20<right-left ? full : tag.replace(' STOP DRAFT',' DRAFT')+' '+money(r.price);
+    const width=Math.min(right-left-10,ctx.measureText(text).width+14);
+    // The minute chart's pivot labels occupy the far left. Leave them
+    // room when possible, without moving the horizontal price level.
+    let x=left+(inset && drafts && right-left-width>132 ? 115 : 5);
     if(inset?.offsetWidth){
       const a=inset.getBoundingClientRect(),b=ctx.canvas.getBoundingClientRect();
       if(a.top-b.top<ys[i]+10&&a.bottom-b.top>ys[i]-10&&a.left-b.left<x+width&&a.right-b.left>x)
@@ -217,14 +263,21 @@ export function drawSignalLevels(ctx,v,y,min,max,left,right,top,bottom,position,
     }
     if(!edge){
       ctx.setLineDash(r.dash);
-      ctx.strokeStyle=r.color;ctx.lineWidth=2;
-      ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);
+      if(r.width===3){ctx.strokeStyle='#071323';ctx.lineWidth=5;ctx.stroke()}
+      ctx.strokeStyle=r.color;ctx.lineWidth=r.width||2;ctx.stroke();
       ctx.setLineDash([]);
       ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+width,ys[i]);ctx.lineTo(x+width+10,py);ctx.stroke();
     }
+    return {x,width,edge,text};
+  });
+  // Paint all text last. A nearby broker line cannot cross the draft price.
+  labels.forEach(({x,width,edge,text},i)=>{
+    const r=rows[i];
     ctx.fillStyle=edge?'#0b131d':r.color;ctx.fillRect(x,ys[i]-9,width,18);
     if(edge){ctx.strokeStyle=r.color;ctx.lineWidth=1;ctx.strokeRect(x,ys[i]-9,width,18)}
     ctx.fillStyle=edge?r.color:'#071323';ctx.fillText(text,x+7,ys[i],width-10);
   });
   ctx.restore();
+  return includePosition;
 }

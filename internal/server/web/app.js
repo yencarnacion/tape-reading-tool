@@ -586,7 +586,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       const nextSymbol = snapshot.symbol || message.symbol;
       const symbolChanged = nextSymbol !== state.symbol;
       if (symbolChanged || generationChanged) clearCrosshairs();
-      plan.hide();state.symbol = nextSymbol;
+      plan.hide();state.stopDrafts=null;state.symbol = nextSymbol;
       void updateCompanyName(nextSymbol);
       state.alertContext = message.alert_context || null;
       // A scale from the previous ticker makes the new chart appear to ease or
@@ -1126,10 +1126,17 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   window.__tapeReadingScale = updatePriceScale;
 
   function drawTradingPositionLevels(chartContext, priceY, minimum, maximum, left, right, priceTop, priceBottom, background) {
-    const v=state.signalView;
-    if(!state.rewind.active && v?.symbol===state.symbol && (state.status?.mode==='replay')===(v.phase==='Historical')){
-      drawSignalLevels(chartContext,v,priceY,minimum,maximum,left,right,priceTop,priceBottom,state.status?.mode==='replay'?null:state.tradingPosition,chartContext===replayContext?elements.dayContext:null);
-    }
+    const replay=state.status?.mode==='replay';
+    const signal=state.signalView;
+    const v=!state.rewind.active && signal?.symbol===state.symbol && replay===(signal.phase==='Historical') ? signal : null;
+    const positionHere=state.tradingPosition?.symbol===state.symbol?state.tradingPosition:null;
+    const drafts=!state.rewind.active && !state.pendingReplayReset && state.status?.connected &&
+      (['live','massive'].includes(state.status?.mode) || (state.status?.mode==='demo' && state.stopDrafts?.prices.mode==='demo')) &&
+      state.stopDrafts?.symbol===state.symbol &&
+      state.stopDrafts.generation===state.streamGeneration && performance.now()-state.stopDrafts.received<1500
+      ? state.stopDrafts.prices : null;
+    if((v || drafts) && drawSignalLevels(chartContext,v,priceY,minimum,maximum,left,right,priceTop,priceBottom,
+      replay?null:positionHere,chartContext===replayContext?elements.dayContext:null,drafts)) return;
     if (state.status?.mode==='replay'||state.rewind.active||state.tradingPosition?.symbol !== state.symbol) return;
     const position = state.tradingPosition;
     const levels = [
@@ -1141,7 +1148,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       const edge = level.price > maximum ? 'above' : level.price < minimum ? 'below' : '';
       const edgeOffset = edge ? edgeCounts[edge]++ * 18 : 0;
       const y = edge === 'above' ? priceTop + 10 + edgeOffset : edge === 'below' ? priceBottom - 10 - edgeOffset : priceY(level.price);
-      const label = edge ? `${edge === 'above' ? '↑' : '↓'} ${level.label}` : level.label;
+      const mode = ({demo:'DEMO ',shadow:'SHADOW ',simulation:'SIM '})[position.source_mode] || '';
+      const label = (edge ? `${edge === 'above' ? '↑' : '↓'} ` : '') + mode + level.label;
       chartContext.save();
       chartContext.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       chartContext.setLineDash(level.dash); chartContext.strokeStyle = level.color; chartContext.globalAlpha = 0.72; chartContext.lineWidth = 1;
@@ -3672,15 +3680,26 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
   refreshExternalReplayStatus();
   setInterval(refreshExternalReplayStatus, 500);
   async function refreshTradingPosition() {
+    const symbol=state.symbol, generation=state.streamGeneration;
+    let data;
     try {
-      const response = await fetch('/api/trading-position', { cache: 'no-store' });
-      const position = response.ok ? await response.json() : null;
-      state.tradingPosition = position?.available && Number(position.shares) !== 0 ? position : null;
-      state.dirtyChart = true;
-    } catch (_) { state.tradingPosition = null; }
+      const response = await fetch('/api/trading-position', {cache:'no-store',signal:AbortSignal.timeout(850)});
+      if (response.ok) data=await response.json();
+    } catch { /* Drop unavailable levels on this poll. */ }
+    if (symbol===state.symbol && generation===state.streamGeneration) {
+      const active=data?.available && data.draft_symbol===symbol && (data.draft_stops || data.take_profits) &&
+        {...data.draft_stops,targets:data.take_profits,mode:data.source_mode};
+      const position=data?.available && Number.isFinite(data.shares) && data.shares!==0 ? data : null;
+      const changed=(active && (state.stopDrafts?.generation!==generation || performance.now()-state.stopDrafts.received>=1500))
+        || JSON.stringify(state.stopDrafts?.prices)!==JSON.stringify(active||undefined)
+        || JSON.stringify(state.tradingPosition)!==JSON.stringify(position);
+      state.tradingPosition=position;
+      state.stopDrafts=active?{symbol,generation,prices:active,received:performance.now()}:null;
+      if(changed)state.dirtyChart=state.dirtyReplayChart=true;
+    }
+    setTimeout(refreshTradingPosition, data?.available ? 300 : 1000);
   }
   void refreshTradingPosition();
-  setInterval(refreshTradingPosition, 1000);
   updateNavButtons();
   updateSoundButton();
   requestAnimationFrame(animationLoop);

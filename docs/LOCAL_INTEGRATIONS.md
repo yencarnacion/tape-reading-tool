@@ -21,17 +21,33 @@ The position adapter's GET response is deliberately small:
 
 ```json
 {
+  "mode": "live",
+  "SelectedSymbol": "TEST",
+  "long_entry_stop": "99.75",
+  "short_entry_stop": "101.05",
+  "manual_stop_preview": "101.95",
   "ManagedSymbol": "TEST",
   "Position": {"symbol": "TEST", "quantity": -10, "average_price": "100.50"},
   "Stop": {"stop_price": "102.00"}
 }
 ```
 
-`Position` and `Stop` may be null; money can be a number or decimal string.
-Only symbol, quantity, average cost, and stop reach the chart. Account metadata
-and unrelated fields are discarded. `/api/trading-position` is loopback-only,
-rejects foreign browser origins, and is not cacheable. An absent/unavailable
-adapter hides the overlay; it cannot block tape or chart updates.
+`Position` and `Stop` may be null. Money can be a number or decimal string.
+The four selection and draft fields are optional. On matching tick and
+one-minute charts, a manual stop appears as a thick solid amber **LONG STOP
+DRAFT** or **SHORT STOP DRAFT** line even before a position exists. A
+proposed replacement on the managed symbol appears as **EDIT STOP DRAFT**.
+The working stop keeps its own label. An off-screen price gets a directional
+badge. Matching prices use a single stop line. Drafts do not trigger sounds,
+set targets or modify protection.
+
+The adapter returns only the chart's symbol, quantity, average, stop and
+applicable draft levels. It discards account metadata and unrelated fields.
+`/api/trading-position` is loopback-only, rejects foreign browser origins
+and disables caching. A connected live or Massive chart accepts live, demo and shadow drafts.
+Simulated levels carry **DEMO** or **SHADOW** in the label. A demo chart
+accepts only demo drafts. Disconnecting or switching symbols removes stale
+drafts. Rewind, replay and render suppress current drafts.
 
 Before publishing changes, run `python3 scripts/check-public-tree.py`. This
 checks tracked and unignored candidate files for common credential literals,

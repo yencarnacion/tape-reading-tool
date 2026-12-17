@@ -232,7 +232,7 @@ func (f *Gateway) snapshot(ctx context.Context, symbol string) {
 	f.store.UpdatePreviousClose(symbol, s.Ticker.Prev.C)
 	tr := s.Ticker.Trade
 	tradeMS := marketgateway.Millis(tr.Timestamp)
-	if tr.Size > 0 && tradeMS <= time.Now().Add(time.Second).UnixMilli() && tape.UpdatesLastPrice(tape.MassiveTradeFlags(formatConditionCodes(tr.Conditions))) {
+	if tr.Size > 0 && tradeMS > 0 && tradeMS <= time.Now().Add(time.Second).UnixMilli() && tape.UpdatesLastPrice(tape.MassiveIntradayFlags(formatConditionCodes(tr.Conditions), time.UnixMilli(tradeMS))) {
 		f.store.UpdateLastPrice(symbol, tr.Price, tradeMS)
 	}
 	q := s.Ticker.Quote

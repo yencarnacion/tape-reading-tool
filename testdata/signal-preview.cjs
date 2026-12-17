@@ -5,10 +5,12 @@ const browser=await chromium.launch({channel:"chrome",headless:true,args:["--mut
 try{
 const page=await browser.newPage({viewport:{width:1280,height:650}});
 const errors=[];page.on("pageerror",e=>errors.push(e.message));
+let position={available:true};
 let plan={token:"preview",symbol:"TEST",phase:"Signals only",idea:{side:-1,setup:"Fashionably Late",rank:8,stop:273.3721,entry:273.1456,basis:"next"},effective:273.38,reference:273.1456,target:272.9112};
 await page.route("**/*",async r=>{
  const u=new URL(r.request().url());
  if(u.hostname!=="127.0.0.1")return r.abort();
+ if(u.pathname==="/api/trading-position")return r.fulfill({json:position});
  if(u.pathname==="/api/desk-plan"){
   if(r.request().method()==="POST")plan=null;
   return r.fulfill({contentType:"application/json",body:JSON.stringify(plan)});
@@ -20,9 +22,17 @@ await page.route("**/*",async r=>{
 await page.addInitScript(()=>{
  window.notes=[];
  window.labels=[];
+ window.draftLines=[];
+ window.profitLines=[];
+ const stroke=CanvasRenderingContext2D.prototype.stroke;
+ CanvasRenderingContext2D.prototype.stroke=function(...args){
+   if(this.strokeStyle==="#ffce74" && this.lineWidth>=3 && !this.getLineDash().length)draftLines.push(this.canvas.id);
+   if(this.strokeStyle==="#61f4bc" && this.lineWidth===3 && this.getLineDash().join(",")==="15,6")profitLines.push(this.canvas.id);
+   return stroke.call(this,...args);
+ };
  const original=CanvasRenderingContext2D.prototype.fillText;
  CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){
-   if(/TAKE PROFIT|^STOP /.test(text))labels.push({id:this.canvas.id,text,x,y});
+   if(/TAKE PROFIT|^STOP |STOP DRAFT|^AVG /.test(text))labels.push({id:this.canvas.id,text,x,y});
    return original.call(this,text,x,y,...rest);
  };
  const node=()=>({connect:x=>x,disconnect(){},gain:{setTargetAtTime(){},setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},port:{postMessage(){}}});
@@ -89,8 +99,63 @@ assert.equal(await page.evaluate(()=>notes.length),8);
 plan={...plan,phase:"YTT draft",note:"Stop missing or on wrong side"};
 await page.waitForTimeout(600);assert.match(await strip.innerText(),/Alerts paused/);
 if(process.env.PREVIEW_DIR)await strip.screenshot({path:process.env.PREVIEW_DIR+"/paused.png"});
+const signalReference=plan;
 await page.getByRole("button",{name:"Dismiss plan"}).click();
 await strip.waitFor({state:"hidden"});assert.equal(plan,null);
+plan={...signalReference,phase:"Manual stop",token:"manual",target:0,note:"Signal levels paused"};
+position={available:true,draft_symbol:"TEST",draft_stops:{long:273.05,short:273.31}};
+await page.evaluate(()=>labels.length=0);
+await page.waitForFunction(()=>labels.some(x=>x.text.includes("LONG STOP DRAFT"))&&labels.some(x=>x.text.includes("SHORT STOP DRAFT")),null,{timeout:3500});
+const charts=await page.evaluate(()=>Array.from(new Set(labels.filter(x=>x.text.includes("DRAFT")).map(x=>x.id))));
+assert.equal(charts.length,2,JSON.stringify(charts));
+console.log("Draft stops on",charts);
+await page.waitForTimeout(650);
+assert(await strip.isHidden());
+assert(!await page.evaluate(()=>labels.some(x=>x.text.includes("TAKE PROFIT"))));
+if(process.env.PREVIEW_DIR)await page.screenshot({path:process.env.PREVIEW_DIR+"/draft.png"});
+// A disarmed demo can supply just manual levels, without a position or a signal.
+plan=null;
+position={available:true,source_mode:"demo",draft_symbol:"TEST",draft_stops:{long:270.04,short:273.17}};
+await page.evaluate(()=>{labels.length=0;draftLines.length=0});
+await page.waitForFunction(ids=>ids.every(id=>draftLines.includes(id) &&
+ labels.some(x=>x.id===id && x.text.startsWith("DEMO SHORT STOP DRAFT") && x.text.includes("273.17")) &&
+ labels.some(x=>x.id===id && x.text.includes("↓ DEMO LONG STOP DRAFT") && x.text.includes("270.04"))),charts,{timeout:3000});
+if(process.env.PREVIEW_DIR)await page.screenshot({path:process.env.PREVIEW_DIR+"/demo-draft.png"});
+position.draft_stops.short=273.18;
+await page.waitForFunction(ids=>ids.every(id=>labels.some(x=>x.id===id && x.text.includes("DEMO SHORT STOP DRAFT") && x.text.includes("273.18"))),charts,{timeout:3000});
+assert(await strip.isHidden());
+await page.evaluate(()=>labels.length=0);
+position={available:true,source_mode:"demo",draft_symbol:"TEST",take_profits:{short:{price:273.13,state:"DRAFT"},long:{price:279.25,state:"DRAFT"}}};
+await page.waitForFunction(ids=>ids.every(id=>profitLines.includes(id) &&
+ labels.some(x=>x.id===id && x.text.includes("DEMO SHORT TAKE PROFIT · DRAFT · ASK ≤") && x.text.includes("273.13")) &&
+ labels.some(x=>x.id===id && x.text.includes("↑ DEMO LONG TAKE PROFIT") && x.text.includes("279.25"))),charts,{timeout:3000});
+position.take_profits.short.state="PAUSED";
+await page.waitForFunction(ids=>ids.every(id=>labels.some(x=>x.id===id && x.text.includes("SHORT TAKE PROFIT · PAUSED"))),charts,{timeout:2500});
+await page.evaluate(()=>{labels.length=0;profitLines.length=0});
+position={available:true,symbol:"TEST",shares:10,average_cost:273.20,stop:273.07,draft_symbol:"TEST",draft_stops:{edit:273.08},take_profits:{long:{price:273.21,state:"ACTIVE"}}};
+await page.waitForFunction(()=>labels.some(x=>x.text.includes("EDIT STOP DRAFT") && x.text.includes("273.08")),null,{timeout:2500});
+await page.waitForFunction(()=>new Set(labels.filter(x=>x.text.includes("EDIT STOP DRAFT")).map(x=>x.id)).size===2);
+for(const chart of charts){
+ const stamps=await page.evaluate(id=>labels.filter(x=>x.id===id),chart);
+ const draft=stamps.find(x=>x.text.includes("EDIT STOP DRAFT"));
+ const active=stamps.find(x=>x.text.startsWith("STOP ")&&x.text.includes("273.07"));
+ assert(active && Math.abs(draft.y-active.y)>=17,JSON.stringify(stamps));
+ const entry=stamps.find(x=>x.text.startsWith("AVG "));
+ const tp=stamps.find(x=>x.text.includes("LONG TAKE PROFIT · ACTIVE · BID ≥") && x.text.includes("273.21"));
+ assert(tp && entry && Math.abs(tp.y-entry.y)>=17,JSON.stringify(stamps));
+}
+if(process.env.PREVIEW_DIR)await page.screenshot({path:process.env.PREVIEW_DIR+"/edit.png"});
+position.draft_stops.edit=273.07;
+await page.waitForTimeout(700);
+await page.evaluate(()=>labels.length=0);
+await prints([273.15]);
+assert(!(await page.evaluate(()=>labels.some(x=>x.text.includes("EDIT STOP DRAFT")))));
+position={available:true,draft_symbol:"OTHER",draft_stops:{short:273.31},take_profits:{short:{price:273.12,state:"ACTIVE"}}};
+await page.waitForTimeout(650);
+await page.evaluate(()=>labels.length=0);
+await prints([273.14]);
+assert(!(await page.evaluate(()=>labels.some(x=>x.text.includes("DRAFT") || x.text.includes("TAKE PROFIT")))));
+assert.equal(await page.evaluate(()=>notes.length),8);
 assert.deepEqual(errors,[]);
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)})

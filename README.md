@@ -191,7 +191,7 @@ Connect to the Massive live stocks feed instead:
 
 Both live modes continuously record trades and quotes into `data/tape.db`. Recording uses a large non-blocking queue, WAL mode, and batched commits so SQLite disk I/O does not run inside the feed callback. The terminal heartbeat reports dropped recording events if the queue is ever saturated.
 
-Massive intraday candles continue from the initial history load using timely Form T trades during 04:00–09:30 and 16:00–20:00 Eastern. Eligibility follows the trade's market timestamp, including daylight-saving changes, so delayed delivery and replay use the same rules. Other sale conditions still apply: odd lots, average-price reports, and out-of-sequence extended-hours reports cannot establish candle prices. Regular-hours eligibility remains unchanged. Existing recordings are re-evaluated when read; no redownload is needed.
+Massive intraday charts use the trade's market timestamp and sale conditions. Timely Form T prints can set candles in extended sessions. Odd lots, average prices, late sales, derivative prices, corrected closes and prior reference reports cannot create a wick. For example, Form T with condition 22 is a prior reference even if delivered immediately. Its report and eligible volume remain on the tape. Historical provider bars can use different volume rules. Tick, minute, rewind and recorded-trade replay apply the same price filter without a price-distance cutoff. A genuine fast move still draws. Existing raw recordings are re-evaluated on read.
 
 The pre-market regression check exercises a local raw-trade gateway, the production server, and a headless browser, including history loading, consecutive new candles, the RTH transition, and after-hours updates:
 
@@ -549,6 +549,18 @@ STOP once per level and phase on fresh last-sale crossings. No sound is
 evidence of a fill. Reconnects, edits and first prints initialize the
 crossing check. **Dismiss plan** removes only the matching pending plan.
 It never cancels a broker order. Select again for a new preview.
+
+### Local YTT prices
+
+With the local position bridge enabled, both live chart panes display thick
+amber manual stop drafts, cyan average entry, short red dashes for the working
+broker stop and long mint dashes for local YTT take profit. Labels show
+direction, price, mode and state. Arrows mark levels beyond the visible range.
+Waiting, paused and review targets use lavender and a written state. An explicit
+YTT target supersedes the automatic +1R display and sounds for that side.
+YTT watches the bid for a long exit and the ask for a short exit. Tape only
+displays those levels and never submits orders. Closing YTT clears its local
+targets. Replay does not inherit live targets.
 
 For paused historical cues see docs/EXTERNAL_REPLAY_CONTROL.md and
 DaiDai docs/SIGNALS.md. REPLAY references are silent and read-only.

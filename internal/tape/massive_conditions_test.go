@@ -1,9 +1,28 @@
 package tape
 
 import (
+	"strconv"
 	"testing"
 	"time"
 )
+
+func TestLateReportsAreVolumeOnlyOnIntradayCharts(t *testing.T) {
+	at := time.Date(2026, 12, 17, 17, 34, 28, 0, massiveMarketLocation)
+	for _, code := range []int{5, 10, 13, 22, 30, 31, 32, 33, 38} {
+		c := strconv.Itoa(code)
+		for _, modifiers := range []string{c, "12," + c, c + ",12,41", "14," + c + ",37"} {
+			for _, timestamp := range []time.Time{at, at.Add(-4 * time.Hour)} {
+				f := MassiveIntradayFlags(modifiers, timestamp)
+				if UpdatesOpenClose(f) || UpdatesHighLow(f) || UpdatesLastPrice(f) || UpdatesVolume(f) != UpdatesVolume(MassiveTradeFlags(modifiers)) {
+					t.Errorf("non-current %s at %s: %d", modifiers, timestamp, f)
+				}
+			}
+		}
+	}
+	if f := MassiveIntradayFlags("12", at); !UpdatesHighLow(f) || !UpdatesOpenClose(f) || !UpdatesLastPrice(f) {
+		t.Fatalf("valid extended-hours wick suppressed: %d", f)
+	}
+}
 
 func TestMassiveIntradaySessionRules(t *testing.T) {
 	for _, date := range []string{"2026-10-08", "2026-01-08"} {

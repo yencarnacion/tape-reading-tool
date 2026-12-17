@@ -170,6 +170,26 @@ try {
   await waitFor(async () => (await shownRVOL()).endsWith('2.98×'), 'a second trade increases the same column');
   trade('16:17:00', 118, [12], 100);
   await waitFor(async () => (await shownRVOL()).endsWith('0.64×'), 'the next minute gets a separate column');
+  // A timely delivery timestamp does not make a prior reference price
+  // current. Keep the raw reports and prove an actual jump still draws.
+  trade('17:34:00', 91.13, [12]);
+  trade('17:34:12', 91.21, [12]);
+  trade('17:34:28', 96.55, [12,22], 85146);
+  trade('17:34:31', 90.80, [12]);
+  trade('17:34:55', 91.15, [12]);
+  await waitFor(async () => (await chart()).bars.at(-1).close === 91.15, 'prior reference in mid-candle');
+  assert.deepEqual(ohlcv((await chart()).bars.at(-1)),[91.13,91.21,90.80,91.15,85546]);
+  trade('17:49:00', 91.50, [12]);
+  trade('17:49:28', 91.3618, [12]);
+  trade('17:49:50', 91.46, [12]);
+  trade('17:49:56', 96.55, [12,22], 44470);
+  await waitFor(async () => (await chart()).bars.at(-1).volume === 44770, 'prior reference at end of candle');
+  assert.deepEqual(ohlcv((await chart()).bars.at(-1)),[91.50,91.50,91.3618,91.46,44770]);
+  trade('17:50:00', 91.46, [12]);
+  trade('17:50:01', 96.55, [12]);
+  trade('17:50:02', 91.47, [12]);
+  await waitFor(async () => (await chart()).bars.at(-1).close === 91.47, 'genuine short-lived high');
+  assert.equal((await chart()).bars.at(-1).high,96.55);
   assert.equal(errors.length, 0, JSON.stringify(errors));
   console.log('Passed: gateway/server/browser history, premarket candles, special-report filtering, RTH transition, and one RVOL reading per minute with intraminute updates.');
 } finally {
