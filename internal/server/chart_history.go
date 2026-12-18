@@ -5,14 +5,78 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"tape-reading-tool/internal/feed"
+	"tape-reading-tool/internal/marketcalendar"
 	"tape-reading-tool/internal/storage"
 	"tape-reading-tool/internal/tape"
 )
 
 const chartHistoryLimit = 5000
+
+func validChartOrigin(r *http.Request) bool {
+	if origin := r.Header.Get("Origin"); origin != "" {
+		parsed, err := url.Parse(origin)
+		return err == nil && parsed.Host == r.Host && (parsed.Scheme == "http" || parsed.Scheme == "https")
+	}
+	return true
+}
+
+// The initial history ends at the start of the forming candle. Allow one
+// bounded slice of that minute, or its aggregate shortly after it closes.
+func (s *Server) handleChartMinute(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !validChartOrigin(r) {
+		http.Error(w, "invalid origin", http.StatusForbidden)
+		return
+	}
+	source, ok := s.feed.(interface {
+		ChartMinute(context.Context, string, time.Time, time.Time) (storage.MinuteBar, error)
+	})
+	status := s.store.Status()
+	symbol := tape.NormalizeSymbol(r.URL.Query().Get("symbol"))
+	if !ok || status.Mode != "live" || status.Provider != "massive" || !status.Connected || status.State != "realtime" ||
+		symbol == "" || symbol != s.store.Active() {
+		http.Error(w, "live chart unavailable", http.StatusConflict)
+		return
+	}
+	ms, err := strconv.ParseInt(r.URL.Query().Get("through_ms"), 10, 64)
+	now := s.now()
+	if err != nil || ms > now.UnixMilli() || ms < now.Add(-time.Minute).UnixMilli() {
+		http.Error(w, "invalid chart cutoff", http.StatusBadRequest)
+		return
+	}
+	through := time.UnixMilli(ms)
+	start := through.Add(-time.Millisecond).Truncate(time.Minute)
+	// Extended-hours Form T price checks need contemporaneous quotes. A
+	// trades-only prefix must never undo those exclusions.
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil || !marketcalendar.RegularSession(start.In(loc)).Contains(start) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	bar, err := source.ChartMinute(ctx, symbol, start, through)
+	if err != nil {
+		http.Error(w, "chart minute unavailable", http.StatusBadGateway)
+		return
+	}
+	if symbol != s.store.Active() || status.Epoch != s.store.Status().Epoch {
+		http.Error(w, "chart changed", http.StatusConflict)
+		return
+	}
+	if bar.TimeUS != start.UnixMicro() || bar.Close <= 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"symbol": symbol, "through_ms": ms, "bar": bar})
+}
 
 // Separate from startup/RVOL and the stream path: at most one background
 // history request runs, with a pause between small, cached weekly ranges.
@@ -21,12 +85,9 @@ func (s *Server) handleChartHistory(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		parsed, err := url.Parse(origin)
-		if err != nil || parsed.Host != r.Host || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			http.Error(w, "invalid origin", 403)
-			return
-		}
+	if !validChartOrigin(r) {
+		http.Error(w, "invalid origin", 403)
+		return
 	}
 	symbol := tape.NormalizeSymbol(r.URL.Query().Get("symbol"))
 	if symbol == "" || symbol != s.store.Active() {

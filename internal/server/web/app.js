@@ -10,7 +10,7 @@ import { createChartTools } from './chart-tools.js';
 import { dailyExtension, dailyExtensionLabels } from './daily-extension.js';
 import { formatTradeSize, tradeSizeLabel } from './trade-size.js';
 import {
-  aggregateTickBars, appendMinuteBar, appendTickBar, priceEligible, rangeEligible, volumeEligible, lastPriceEligible, selectLastPrice,
+  aggregateTickBars, appendMinuteBar, mergeJoinedMinute, appendTickBar, priceEligible, rangeEligible, volumeEligible, lastPriceEligible, selectLastPrice,
   calculateCandleRVOL, computeHorizon, computeTapeRate, lowerBound, rewindWindowStart, updatePriceScale
 } from './tape-model.js';
 import { createStreamSource, prefixFromTrade } from './tape-source.js';
@@ -23,7 +23,7 @@ import { blankPanelManifest } from './blank-panel.js';
 import { adrRTHManifest } from './adr-rth-extension-panel.js';
 import { calculateADR, marketParts } from './adr-rth-extension-model.js';
 import { AutoTrendlinesController } from './auto-trendlines-controller.js';
-import { ChartHistoryLoader, mergeChartHistory } from './chart-history.js';
+import { ChartHistoryLoader, JoinedMinuteLoader, mergeChartHistory } from './chart-history.js';
 import { createLowerPanelHost, lowerPanelSettings, DEFAULT_LOWER_PANEL } from './lower-panel-slot.js';
 import { DailyMapHistory, dailyMapModel, DAILY_MAP_SESSIONS } from './day-map.js';
 import { minutePaneLayout, drawBarRVOL } from './bar-rvol.js';
@@ -194,7 +194,14 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       state.dirtyReplayChart = true; state.dirtyDayContext = true;
     }
   });
-  window.addEventListener('pagehide', () => { chartHistory.reset(); momentumHistory.reset(); });
+  const joinedMinute = new JoinedMinuteLoader((bar, throughMS) => {
+    if (!mergeJoinedMinute(state.minuteBars, state.trades, bar, throughMS)) return false;
+    autoTrendlines.invalidate();
+    state.dirtyReplayChart = true;
+    state.dirtyDayContext = true;
+    return true;
+  });
+  window.addEventListener('pagehide', () => { chartHistory.reset(); momentumHistory.reset(); joinedMinute.reset(); });
   const dailyMapHistory = new DailyMapHistory({ apply: (result) => {
     state.dailyMap = result;
     state.dirtyDayContext = true;
@@ -673,7 +680,7 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
       ensureTapePool();
       state.dirtyTape = true;
       setConnection(state.status);
-      resetRVOLWarmup();
+      resetRVOLWarmup(message.server_time_ms);
       if (symbolChanged) selectDayMap('daily');
       ensureDailyMapHistory();
       chartHistory.reset(); momentumHistory.reset();
@@ -754,7 +761,8 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
           updateReplayControls(state.replay);
         }
         setConnection(message.status);
-        if (recovered) { resetRVOLWarmup(); state.dailyHistoryRetryAt = 0; dailyMapHistory.reset(); }
+        if (!message.status.connected || message.status.mode !== previousMode) joinedMinute.reset();
+        if (recovered) { resetRVOLWarmup(message.server_time_ms); state.dailyHistoryRetryAt = 0; dailyMapHistory.reset(); }
         ensureRVOLWarmup();
         // Status heartbeats repeat an unchanged mode several times a minute.
         // The panel lifecycle already receives the authoritative clock through
@@ -929,7 +937,16 @@ import { drawGEXOverlay, drawGEXOverlayLabels, gexOverlayHit, gexOverlayDescript
     state.dirtyDayContext = true;
   }
 
-  function resetRVOLWarmup() {
+  function resetRVOLWarmup(atMS) {
+    joinedMinute.reset();
+    const status = state.status;
+    if (status?.mode === 'live' && status.provider === 'massive' && status.connected &&
+        status.state === 'realtime' && Number.isSafeInteger(atMS) && atMS > 0) {
+      const session = EquitySession.marketSessionAt(atMS);
+      if (session.open && atMS >= session.regularStartMS && atMS < session.regularEndMS) {
+        joinedMinute.start(state.symbol, atMS);
+      }
+    }
     const warmup = state.rvolWarmup;
     clearTimeout(warmup.timer);
     warmup.timer = null;

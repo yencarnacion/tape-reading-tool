@@ -193,6 +193,8 @@ Both live modes continuously record trades and quotes into `data/tape.db`. Recor
 
 Massive intraday charts use the trade's market timestamp and sale conditions. Timely Form T prints can set candles in extended sessions. Odd lots, average prices, late sales, derivative prices, corrected closes and prior reference reports cannot create a wick. For example, Form T with condition 22 is a prior reference even if delivered immediately. Its report and eligible volume remain on the tape. Historical provider bars can use different volume rules. Tick, minute, rewind and recorded-trade replay apply the same price filter without a price-distance cutoff. A genuine fast move still draws. Existing raw recordings are re-evaluated on read.
 
+During regular trading hours, switching symbols or reconnecting partway through a minute can leave a gap between completed bars and live prints. Tape uses the real-time Massive gateway to fill the beginning of that candle, keeps live prints from the cutoff onward, and checks the completed minute after it closes. If the initial request fails or exceeds 10,000 prints, the chart continues live while it waits for the completed bar. Backfilled prints never enter Time & Sales, LAST, alerts, recordings, or rewind. Extended hours retain the existing quote checks for Form T prints.
+
 The pre-market regression check exercises a local raw-trade gateway, the production server, and a headless browser, including history loading, consecutive new candles, the RTH transition, and after-hours updates:
 
 ```bash

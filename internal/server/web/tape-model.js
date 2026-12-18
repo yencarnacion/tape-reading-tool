@@ -165,6 +165,9 @@ export function appendMinuteBar(bars, event, limit = 2000) {
   const oc = priceEligible(event), hl = rangeEligible(event);
   const index = lowerBound(bars, timeUS, candidate => Number(candidate.timeUS));
   let bar = bars[index];
+  // These prints are already in the historical slice, even if their
+  // WebSocket delivery was delayed until after the request completed.
+  if (bar?.timeUS === timeUS && marketUS < bar._coveredUntilUS) return null;
   let pending = pendingMinutes.get(bars);
   if (!pending) { pending = new Map(); pendingMinutes.set(bars, pending); }
   if (!bar || Number(bar.timeUS) !== timeUS) {
@@ -189,6 +192,40 @@ export function appendMinuteBar(bars, event, limit = 2000) {
   if (hl) { bar.high = Math.max(bar.high, price); bar.low = Math.min(bar.low, price); }
   bar.volume += size; bar.dollarVolume += price * size;
   return bar;
+}
+
+// Repair just the candle that was forming when the subscription began.
+// Replace the covered interval, then fold in only the disjoint live suffix.
+// Never send old prints through the tape, audio, alerts, or LAST.
+export function mergeJoinedMinute(bars, trades, raw, throughMS) {
+  const timeUS = Number(raw?.time_us), untilUS = throughMS * 1000;
+  if (!(timeUS > 0) || timeUS % 6e7 || !(untilUS > timeUS && untilUS <= timeUS + 6e7)) return false;
+  const { open, high, low, close, volume } = raw;
+  if (![open, high, low, close, volume].every(Number.isFinite) || low <= 0 || volume < 0 ||
+      low > Math.min(open, close) || high < Math.max(open, close)) return false;
+  const index = lowerBound(bars, timeUS, bar => bar.timeUS);
+  const current = bars[index]?.timeUS === timeUS ? bars[index] : null;
+  if (current?._coveredUntilUS >= untilUS) return true;
+  const bar = { timeUS, open, high, low, close, volume, dollarVolume: Number(raw.dollar_volume) || 0,
+    _openTimeUS: timeUS, _closeTimeUS: untilUS - 1, _coveredUntilUS: untilUS };
+  if (untilUS < timeUS + 6e7) {
+    const scratch = [bar];
+    for (const trade of trades) {
+      const at = trade.t * 1000;
+      if (at >= untilUS && at < timeUS + 6e7) appendMinuteBar(scratch, trade);
+    }
+  }
+  // A lagging REST response cannot displace a more complete local candle.
+  if (current && bar.volume + 1e-6 < current.volume) return false;
+  if (current && Math.abs(bar.volume - current.volume) < 1e-6) {
+    // Preserve the local sale-condition exclusions when no prints are missing.
+    current._coveredUntilUS = untilUS;
+    return true;
+  }
+  pendingMinutes.get(bars)?.delete(timeUS);
+  bars.splice(index, current ? 1 : 0, bar);
+  if (bars.length > 5001) bars.splice(0, bars.length - 5001);
+  return true;
 }
 
 // Projected volume for the forming one-minute candle against the median of the

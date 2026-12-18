@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {appendMinuteBar,appendTickBar,aggregateTickBars} from '../internal/server/web/tape-model.js';
+import {appendMinuteBar,appendTickBar,aggregateTickBars,mergeJoinedMinute} from '../internal/server/web/tape-model.js';
 import {applyEligibleTrades,calculateADR} from '../internal/server/web/adr-rth-extension-model.js';
 import {RewindBuffer, createRewindSource} from '../internal/server/web/tape-rewind.js';
 const start=Date.parse('2026-10-05T14:00:00Z');
@@ -34,6 +34,39 @@ for (const sample of [
   assert.equal(candle[0].low,sample.low);assert.equal(candle[0].high,sample.high);
 }
 console.log('Recorded wick patterns passed: odd-lot sold-last high and average-price low cannot stretch candle range');
+
+// RKT at 09:55 ET. The subscription started halfway into the minute.
+// Grouped test prints reproduce the observed OHLC and share counts.
+{
+  const at = Date.parse('2026-12-18T14:55:00Z'), cut = at + 30000;
+  const prefix = {time_us:at*1000,open:15.32,high:15.38,low:15.32,close:15.3701,volume:23235};
+  const suffix = [[0,15.374,3,12],[1839,15.375,300,15],[2100,15.365,100,15],[26122,15.38,21275,15]]
+    .map(([dt,p,z,f])=>({t:cut+dt,p,z,f}));
+  const completed = {...prefix,close:15.38,volume:44913};
+  const candle = b => [b.open,b.high,b.low,b.close,b.volume];
+  for (let split=0; split<=suffix.length; split++) {
+    const bars=[];
+    const received=suffix.slice(0,split);
+    for(const trade of received) appendMinuteBar(bars,trade);
+    assert.ok(mergeJoinedMinute(bars,received,prefix,cut));
+    for(const trade of suffix.slice(split)) appendMinuteBar(bars,trade);
+    appendMinuteBar(bars,{t:cut-1,p:15.31,z:500,f:15});
+    assert.deepEqual(candle(bars[0]),candle(completed),'late prefix or boundary counted twice');
+    appendMinuteBar(bars,{t:at+60000,p:15.39,z:100,f:15});
+    assert.ok(mergeJoinedMinute(bars,suffix,completed,at+60000));
+    appendMinuteBar(bars,suffix.at(-1));
+    assert.ok(mergeJoinedMinute(bars,suffix,prefix,cut));
+    assert.deepEqual(bars.map(candle),[candle(completed),[15.39,15.39,15.39,15.39,100]]);
+  }
+  const bars=[];
+  for(const trade of suffix) appendMinuteBar(bars,trade);
+  assert.deepEqual(candle(bars[0]),[15.375,15.38,15.365,15.38,21678]);
+  assert.equal(mergeJoinedMinute(bars,suffix,{...completed,volume:100},at+60000),false);
+  assert.equal(mergeJoinedMinute(bars,suffix,{...completed,low:16},at+60000),false);
+  assert.ok(mergeJoinedMinute(bars,suffix,completed,at+60000),'recover when the prefix was unavailable');
+  assert.deepEqual(candle(bars[0]),candle(completed));
+  console.log('RKT 09:55 joined-minute OHLCV, delayed and overlapping events, and post-close repair passed');
+}
 
 // Volume-only odd-lot and special reports must still produce delta bars
 // without inventing a candle price, live or in rewind. Timely round-lot Form T

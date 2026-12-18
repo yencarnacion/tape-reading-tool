@@ -214,6 +214,27 @@ type MinuteBar struct {
 	DollarVolume float64 `json:"dollar_volume"`
 }
 
+// AddPrint applies one trade in market-time order. Recorded bars and the
+// missing part of a live candle must honor the same independent field rules.
+func (b *MinuteBar) AddPrint(price, size float64, flags uint8) {
+	if tape.UpdatesOpenClose(flags) {
+		if b.Open <= 0 {
+			b.Open = price
+		}
+		b.Close = price
+	}
+	if tape.UpdatesHighLow(flags) {
+		b.High = max(b.High, price)
+		if b.Low <= 0 || price < b.Low {
+			b.Low = price
+		}
+	}
+	if tape.UpdatesVolume(flags) {
+		b.Volume += size
+		b.DollarVolume += price * size
+	}
+}
+
 // SessionTradeStats aggregates only chart-eligible trades that were available
 // by an authoritative instant. MarketTimeUS determines RTH membership; the
 // receipt/event clock determines when a late report became knowable.
@@ -985,24 +1006,7 @@ func (d *Database) MinuteBars(ctx context.Context, symbol, source, provider stri
 		flags := recordedFlags(tradeProvider, conditions, price, size, eventUS, checkBook, bid, ask)
 		bar := tradeBars[minuteUS]
 		bar.TimeUS = minuteUS
-		if tape.UpdatesOpenClose(flags) {
-			if bar.Open <= 0 {
-				bar.Open = price
-			}
-			bar.Close = price
-		}
-		if tape.UpdatesHighLow(flags) {
-			bar.High = max(bar.High, price)
-			if bar.Low <= 0 {
-				bar.Low = price
-			} else {
-				bar.Low = min(bar.Low, price)
-			}
-		}
-		if tape.UpdatesVolume(flags) {
-			bar.Volume += size
-			bar.DollarVolume += price * size
-		}
+		bar.AddPrint(price, size, flags)
 		tradeBars[minuteUS] = bar
 	}
 	if err := rows.Err(); err != nil {

@@ -66,3 +66,40 @@ export function mergeChartHistory(current, rawBars, throughUS) {
   for (const bar of current) merged.set(bar.timeUS, bar);
   return [...merged.values()].sort((a, b) => a.timeUS - b.timeUS).slice(-5001);
 }
+
+// One subscription can leave exactly one partial candle between completed
+// history and the stream. Fetch its beginning after a short settling delay,
+// then verify that minute once it closes, without polling subsequent minutes.
+export class JoinedMinuteLoader {
+  constructor(apply) { this.apply = apply; }
+  reset() {
+    clearTimeout(this.prefixTimer);
+    clearTimeout(this.closeTimer);
+    this.controller?.abort();
+  }
+  start(symbol, atMS) {
+    this.reset();
+    const endMS = (Math.floor(atMS / 60000) + 1) * 60000;
+    const remaining = endMS - atMS;
+    this.controller = new AbortController();
+    const { signal } = this.controller;
+    const load = async (throughMS) => {
+      try {
+        const response = await fetch(`/api/chart-minute?symbol=${encodeURIComponent(symbol)}&through_ms=${throughMS}`,
+          { method: 'POST', signal, priority: 'low' });
+        if (!response.ok || response.status === 204) return false;
+        const payload = await response.json();
+        return !signal.aborted && payload.symbol === symbol && payload.through_ms === throughMS &&
+          payload.bar?.time_us === (endMS - 60000) * 1000 && this.apply(payload.bar, throughMS);
+      } catch { return false; }
+    };
+    if (remaining < 60000 && remaining > 3000) {
+      this.prefixTimer = setTimeout(() => void load(atMS), 750);
+    }
+    this.closeTimer = setTimeout(async () => {
+      if (!await load(endMS) && !signal.aborted) {
+        this.closeTimer = setTimeout(() => void load(endMS), 10000);
+      }
+    }, remaining + 3000);
+  }
+}
