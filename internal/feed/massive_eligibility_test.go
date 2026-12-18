@@ -61,3 +61,42 @@ func TestMassivePremarketCandles(t *testing.T) {
 		}
 	}
 }
+
+func TestQQQFormTAtFreshQuote(t *testing.T) {
+	at := time.UnixMilli(1797598676034)
+	for _, v := range []struct {
+		price, bid, ask float64
+		venue           int32
+		age             time.Duration
+		want            uint8
+	}{
+		{666.89, 663.83, 663.91, 4, 30 * time.Millisecond, 12},
+		{660.00, 663.83, 663.91, 4, 30 * time.Millisecond, 12},
+		{666.89, 666.88, 666.90, 4, 0, 31},
+		{666.89, 663.83, 663.91, 4, time.Second, 31},
+		{666.89, 663.83, 663.91, 11, 0, 31},
+		{666.89, 663.83, 664.50, 4, 0, 31},
+		{666.89, 663.83, 0, 4, 0, 31},
+	} {
+		s := tape.NewStore("QQQ", 32, 1)
+		f := NewMassive(config.MassiveConfig{}, s, nil)
+		s.UpdateQuoteAt("QQQ", v.bid, v.ask, 10, 10, at.Add(-v.age).UnixMicro())
+		f.handleSizedTrade(massiveStreamTrade{Symbol: "QQQ", Price: v.price, Size: 166, Timestamp: at.UnixMilli(), Exchange: v.venue, Conditions: []int32{12}}, at)
+		tr := s.Snapshot("QQQ", 1).Trades[0]
+		if tr.Flags != v.want {
+			t.Errorf("%+v: %+v", v, tr)
+		}
+	}
+}
+
+func TestGatewayTRFBook(t *testing.T) {
+	s := tape.NewStore("QQQ", 32, 1)
+	f := NewGateway(config.MassiveConfig{}, s, nil)
+	at := time.Now()
+	f.quote("QQQ", at.UnixMilli(), 663.83, 663.91, 1, 1, at)
+	f.event("QQQ", marketgateway.Event{Symbol: "QQQ", Channel: "T", EventMS: at.UnixMilli(), Data: json.RawMessage(`{"p":666.89,"s":166,"x":4,"c":[12]}`)})
+	tr := s.Snapshot("QQQ", 1).Trades[0]
+	if tr.Flags != 12 || tr.Price != 666.89 || tr.Size != 166 {
+		t.Fatal(tr)
+	}
+}

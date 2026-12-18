@@ -191,14 +191,14 @@ func (f *Massive) handleSizedTrade(value massiveStreamTrade, received time.Time)
 	if value.Size <= 0 {
 		flags = tape.RulesPresent
 	}
-	trade := f.store.AddTradeWithRules(value.Symbol, exchangeTime, received, value.Price, value.Size, flags, conditions)
+	trade := f.store.AddMassiveTrade(value.Symbol, exchangeTime, received, value.Price, value.Size, flags, conditions, value.Exchange)
 	if f.recorder != nil {
 		f.recorder.RecordTrade(storage.TradeRecord{
 			Symbol: value.Symbol, EventUS: trade.ReceivedUS, ReceivedUS: trade.ReceivedUS,
 			MarketTimeUS:   exchangeTime.UnixMicro(),
 			ExchangeTimeMS: trade.ExchangeTimeMS, Price: trade.Price, Size: trade.Size,
 			Class: trade.Class, Side: trade.Side, Bid: trade.Bid, Ask: trade.Ask,
-			Exchange: strconv.FormatInt(int64(value.Exchange), 10), Conditions: conditions,
+			Exchange: strconv.FormatInt(int64(value.Exchange), 10), Conditions: conditions, QuoteOutlier: trade.Flags != flags,
 			Source: "live", Provider: "massive",
 		})
 	}

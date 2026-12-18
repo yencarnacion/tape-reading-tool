@@ -155,3 +155,50 @@ func TestRecordedMassiveCandlesRespectPerFieldRules(t *testing.T) {
 		t.Fatal(i)
 	}
 }
+
+func TestTRFChartReconciliation(t *testing.T) {
+	db := testDatabase(t)
+	ctx := context.Background()
+	const start int64 = 1797598620000000
+	tr := TradeRecord{Symbol: "QQQ", Source: "live", Provider: "massive", Price: 663.85, Size: 100, Conditions: "12", Exchange: "4", Bid: 663.83, Ask: 663.91, EventUS: start + 1000, MarketTimeUS: start + 1000}
+	spike := tr
+	spike.Price = 666.89
+	spike.Size = 166
+	spike.EventUS = start + 56110099
+	spike.MarketTimeUS = start + 56034000
+	if err := db.InsertTrades(ctx, []TradeRecord{tr, spike}); err != nil {
+		t.Fatal(err)
+	}
+	original := MinuteBar{TimeUS: start, Open: 663.85, High: 666.89, Low: 663.85, Close: 666.89, Volume: 266}
+	bars := []MinuteBar{original}
+	db.ReconcileMassiveChart(ctx, "QQQ", bars)
+	if bars[0] != original {
+		t.Fatal("missing quote changed aggregate")
+	}
+	q := QuoteRecord{Symbol: "QQQ", Source: "live", Provider: "massive", EventUS: spike.EventUS - 29519, Bid: tr.Bid, Ask: tr.Ask}
+	if err := db.InsertQuotes(ctx, []QuoteRecord{q}); err != nil {
+		t.Fatal(err)
+	}
+	bars[0].Volume++
+	db.ReconcileMassiveChart(ctx, "QQQ", bars)
+	if bars[0].High != original.High {
+		t.Fatal("partial tape changed aggregate")
+	}
+	bars[0] = original
+	db.ReconcileMassiveChart(ctx, "QQQ", bars)
+	if bars[0].High != 663.85 || bars[0].Close != 663.85 || bars[0].Volume != 266 {
+		t.Fatal(bars)
+	}
+	rows, err := db.Events(ctx, "QQQ", "live", "massive", spike.EventUS, spike.EventUS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("lost raw print")
+	}
+	e, err := ScanEvent(rows)
+	if err != nil || e.Price != 666.89 || e.Flags != 12 {
+		t.Fatal(e, err)
+	}
+}

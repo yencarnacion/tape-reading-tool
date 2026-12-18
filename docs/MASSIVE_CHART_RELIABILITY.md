@@ -3,6 +3,21 @@
 The live Massive path continues to use the configured local market-data gateway.
 It opens no direct provider connection and needs no new package or credential.
 
+## Off-exchange extended-hours outliers
+
+Tape keeps the original execution and eligible volume. For a plain Form T
+report (condition 12) on venue 4, Tape omits the price from candles and LAST
+if it is beyond the nearest side of a two-sided uncrossed, unlocked book by
+more than all three thresholds — $0.10, 0.30% of midpoint and ten spreads.
+The live book must have arrived within 500 ms before the report. This is a
+display heuristic. An unusually priced genuine execution can also qualify.
+
+Rewind and local replay use the recorded decision or check older recordings
+against matching fresh quotes. On live chart reload, a provider bar is
+adjusted only with a matching rejected extreme and matching minute volume
+in the local recording. With insufficient evidence, provider history remains
+unchanged. Raw provider bars, trade prices and broker orders are untouched.
+
 ## Candles and time & sales
 
 Stock trade conditions now survive ingestion, recording, replay and rewind.

@@ -731,11 +731,23 @@ func direction(class Classification, price, lastPrice float64, lastSide int8) in
 }
 
 func (s *Store) AddTradeWithRules(symbol string, exchangeTime, received time.Time, price, size float64, flags uint8, conditions string) Trade {
+	return s.AddMassiveTrade(symbol, exchangeTime, received, price, size, flags, conditions, 0)
+}
+
+// AddMassiveTrade evaluates venue rules under the same lock as the stored book.
+func (s *Store) AddMassiveTrade(symbol string, exchangeTime, received time.Time, price, size float64, flags uint8, conditions string, venue int32) Trade {
 	t := s.getOrCreate(symbol)
 	if t == nil || price <= 0 || size < 0 || math.IsNaN(price) || math.IsInf(price, 0) {
 		return Trade{}
 	}
-	return t.addRules(exchangeTime, received, price, size, "", 0, 0, 0, flags, conditions)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	bid, ask := t.quote.Bid, t.quote.Ask
+	if t.quoteUS > 0 {
+		flags = MassiveQuoteFlags(flags, venue, conditions, price, bid, ask, received.UnixMicro()-t.quoteUS)
+	}
+	class := classify(price, bid, ask)
+	return t.appendLocked(exchangeTime, received, price, size, class, direction(class, price, t.lastPrice, t.lastSide), bid, ask, flags, conditions)
 }
 func (t *symbolTape) addRules(exchangeTime, received time.Time, price, size float64, class Classification, side int8, bid, ask float64, flags uint8, conditions string) Trade {
 	t.mu.Lock()

@@ -76,6 +76,9 @@ func (s *Server) handleChartHistory(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "cached momentum history unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if provider == "massive" && s.store.Status().Mode != "replay" {
+			s.recorder.ReconcileMassiveChart(r.Context(), symbol, bars)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"symbol": symbol, "provider": provider, "through_us": through.UnixMicro(), "bars": bars, "cache_only": true})
 		return
 	}
@@ -94,6 +97,9 @@ func (s *Server) handleChartHistory(w http.ResponseWriter, r *http.Request) {
 		// Provider errors can contain credential-bearing URLs. Never return them.
 		http.Error(w, "background history unavailable; chart remains usable", 502)
 		return
+	}
+	if provider == "massive" && s.store.Status().Mode != "replay" {
+		s.recorder.ReconcileMassiveChart(r.Context(), symbol, bars)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"symbol": symbol, "provider": provider, "through_us": through.UnixMicro(),

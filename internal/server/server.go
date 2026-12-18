@@ -529,6 +529,9 @@ func (s *Server) handleRVOLHistory(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		entry = rvolHistoryCache{throughUS: throughUS, bars: append([]storage.MinuteBar(nil), bars...)}
+		if s.recorder != nil && s.liveProvider() == "massive" {
+			s.recorder.ReconcileMassiveChart(ctx, symbol, entry.bars)
+		}
 		s.rvolMu.Lock()
 		s.rvolCache[symbol] = entry
 		s.rvolMu.Unlock()

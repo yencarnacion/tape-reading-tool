@@ -149,3 +149,24 @@ func massiveTradeFlags(conditions string, extended, intraday bool) uint8 {
 	}
 	return flags
 }
+
+// A plain Form T report from the FINRA TRF can be far outside the
+// contemporaneous market without carrying a late-sale modifier. Preserve
+// the raw execution and volume. Require a fresh, narrow two-sided market
+// and a gap exceeding all three bounds before suppressing price updates.
+const QuoteWindowUS = 500_000
+const MinTRFGap = 0.003
+
+func TRFOutlier(price, bid, ask float64) bool {
+	if !(bid > 0 && ask > bid && price > 0) {
+		return false
+	}
+	return max(price-ask, bid-price) > max(0.10, MinTRFGap*(bid+ask)/2, 10*(ask-bid))
+}
+
+func MassiveQuoteFlags(flags uint8, venue int32, conditions string, price, bid, ask float64, ageUS int64) uint8 {
+	if venue == 4 && conditions == "12" && ageUS >= 0 && ageUS <= QuoteWindowUS && TRFOutlier(price, bid, ask) {
+		return flags &^ (PriceOpenClose | PriceHighLow | PriceLast)
+	}
+	return flags
+}

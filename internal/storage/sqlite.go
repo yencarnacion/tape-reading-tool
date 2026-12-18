@@ -136,6 +136,7 @@ type TradeRecord struct {
 	PastLimit            bool
 	ChartEligible        bool
 	ChartExclusionReason string
+	QuoteOutlier         bool
 	Source               string
 	Provider             string
 }
@@ -410,9 +411,9 @@ func (d *Database) TradesByRingSeq(ctx context.Context, symbol string, fromSeq, 
 	if provider != "ibkr" && provider != "massive" {
 		return nil, fmt.Errorf("specific live provider required")
 	}
-	rows, err := reader.QueryContext(ctx, `SELECT ring_seq,exchange_time_ms,received_us,price,size,class,side,bid,ask,provider,conditions
+	rows, err := reader.QueryContext(ctx, `SELECT ring_seq,exchange_time_ms,received_us,price,size,class,side,bid,ask,provider,conditions,`+outlierSQL+`
 	  FROM trades WHERE symbol=? AND source='live' AND provider=?
-	    AND ring_seq>=? AND ring_seq<=? AND received_us>=? AND (chart_eligible=1 OR (provider='massive' AND unreported=0 AND chart_exclusion_reason IN ('','massive_sale_condition')))
+	    AND ring_seq>=? AND ring_seq<=? AND received_us>=? AND (chart_eligible=1 OR (provider='massive' AND unreported=0 AND chart_exclusion_reason IN ('','massive_sale_condition','massive_quote_outlier')))
 	  ORDER BY ring_seq LIMIT ?`, symbol, provider, fromSeq, toSeq, minReceivedUS, limit)
 	if err != nil {
 		return nil, err
@@ -422,11 +423,12 @@ func (d *Database) TradesByRingSeq(ctx context.Context, symbol string, fromSeq, 
 	for rows.Next() {
 		var trade tape.Trade
 		var tradeProvider string
+		var checkBook bool
 		if err := rows.Scan(&trade.Seq, &trade.ExchangeTimeMS, &trade.ReceivedUS, &trade.Price,
-			&trade.Size, &trade.Class, &trade.Side, &trade.Bid, &trade.Ask, &tradeProvider, &trade.Conditions); err != nil {
+			&trade.Size, &trade.Class, &trade.Side, &trade.Bid, &trade.Ask, &tradeProvider, &trade.Conditions, &checkBook); err != nil {
 			return nil, err
 		}
-		trade.Flags = recordedFlags(tradeProvider, trade.Conditions, trade.Price, trade.Size, trade.ExchangeTimeMS*1000)
+		trade.Flags = recordedFlags(tradeProvider, trade.Conditions, trade.Price, trade.Size, trade.ExchangeTimeMS*1000, checkBook, trade.Bid, trade.Ask)
 		trades = append(trades, trade)
 	}
 	return trades, rows.Err()
@@ -930,11 +932,11 @@ func (d *Database) Events(ctx context.Context, symbol, source, provider string, 
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT id,kind,source,provider,event_us,market_time_us,sequence_id,received_us,exchange_time_ms,price,size,class,side,bid,ask,bid_size,ask_size,chart_eligible,conditions,excluded FROM (
-	    SELECT 'trade' AS kind,source,provider,event_us,market_time_us,sequence_id,received_us,exchange_time_ms,price,size,class,side,bid,ask,0 AS bid_size,0 AS ask_size,chart_eligible,conditions,(unreported=1 OR chart_exclusion_reason NOT IN ('','massive_sale_condition')) AS excluded,id
+	query := `SELECT id,kind,source,provider,event_us,market_time_us,sequence_id,received_us,exchange_time_ms,price,size,class,side,bid,ask,bid_size,ask_size,chart_eligible,conditions,excluded,check_book FROM (
+	    SELECT 'trade' AS kind,source,provider,event_us,market_time_us,sequence_id,received_us,exchange_time_ms,price,size,class,side,bid,ask,0 AS bid_size,0 AS ask_size,chart_eligible,conditions,(unreported=1 OR chart_exclusion_reason NOT IN ('','massive_sale_condition','massive_quote_outlier')) AS excluded,` + outlierSQL + ` AS check_book,id
 	      FROM trades WHERE symbol=? AND ` + filter + ` AND event_us>=? AND event_us<=?
 	    UNION ALL
-	    SELECT 'quote' AS kind,source,provider,event_us,event_us AS market_time_us,0 AS sequence_id,received_us,0 AS exchange_time_ms,0 AS price,0 AS size,'' AS class,0 AS side,bid,ask,bid_size,ask_size,1 AS chart_eligible,'' AS conditions,0 AS excluded,id
+	    SELECT 'quote' AS kind,source,provider,event_us,event_us AS market_time_us,0 AS sequence_id,received_us,0 AS exchange_time_ms,0 AS price,0 AS size,'' AS class,0 AS side,bid,ask,bid_size,ask_size,1 AS chart_eligible,'' AS conditions,0 AS excluded,0 AS check_book,id
       FROM quotes WHERE symbol=? AND ` + filter + ` AND event_us>=? AND event_us<=?
   ) ORDER BY event_us, CASE kind WHEN 'quote' THEN 0 ELSE 1 END, id`
 	args := []any{symbol}
@@ -953,7 +955,7 @@ func (d *Database) MinuteBars(ctx context.Context, symbol, source, provider stri
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT market_time_us,price,size,provider,conditions FROM trades WHERE symbol=? AND ` + filter + ` AND market_time_us>=? AND market_time_us<=? AND (chart_eligible=1 OR (provider='massive' AND unreported=0 AND chart_exclusion_reason IN ('','massive_sale_condition')))`
+	query := `SELECT market_time_us,price,size,provider,conditions,bid,ask,` + outlierSQL + ` FROM trades WHERE symbol=? AND ` + filter + ` AND market_time_us>=? AND market_time_us<=? AND (chart_eligible=1 OR (provider='massive' AND unreported=0 AND chart_exclusion_reason IN ('','massive_sale_condition','massive_quote_outlier')))`
 	args := []any{symbol}
 	args = append(args, filterArgs...)
 	args = append(args, startUS, endUS)
@@ -974,11 +976,13 @@ func (d *Database) MinuteBars(ctx context.Context, symbol, source, provider stri
 		var eventUS int64
 		var price, size float64
 		var tradeProvider, conditions string
-		if err := rows.Scan(&eventUS, &price, &size, &tradeProvider, &conditions); err != nil {
+		var checkBook bool
+		var bid, ask float64
+		if err := rows.Scan(&eventUS, &price, &size, &tradeProvider, &conditions, &bid, &ask, &checkBook); err != nil {
 			return nil, err
 		}
 		minuteUS := eventUS - eventUS%int64(time.Minute/time.Microsecond)
-		flags := recordedFlags(tradeProvider, conditions, price, size, eventUS)
+		flags := recordedFlags(tradeProvider, conditions, price, size, eventUS, checkBook, bid, ask)
 		bar := tradeBars[minuteUS]
 		bar.TimeUS = minuteUS
 		if tape.UpdatesOpenClose(flags) {
@@ -1085,8 +1089,8 @@ func (d *Database) EligibleSessionTradeStats(ctx context.Context, symbol, source
 	if err != nil {
 		return SessionTradeStats{}, err
 	}
-	query := `SELECT market_time_us,price,size,provider,conditions,CASE WHEN source='live' AND received_us>0 THEN received_us ELSE event_us END AS available_us
-      FROM trades WHERE symbol=? AND ` + filter + ` AND market_time_us>=? AND market_time_us<=? AND (chart_eligible=1 OR (provider='massive' AND unreported=0 AND chart_exclusion_reason IN ('','massive_sale_condition')))
+	query := `SELECT market_time_us,price,size,provider,conditions,bid,ask,` + outlierSQL + `,CASE WHEN source='live' AND received_us>0 THEN received_us ELSE event_us END AS available_us
+      FROM trades WHERE symbol=? AND ` + filter + ` AND market_time_us>=? AND market_time_us<=? AND (chart_eligible=1 OR (provider='massive' AND unreported=0 AND chart_exclusion_reason IN ('','massive_sale_condition','massive_quote_outlier')))
       AND (CASE WHEN source='live' AND received_us>0 THEN received_us ELSE event_us END)<=?
       ORDER BY available_us,sequence_id,id`
 	args := []any{strings.ToUpper(strings.TrimSpace(symbol))}
@@ -1102,10 +1106,12 @@ func (d *Database) EligibleSessionTradeStats(ctx context.Context, symbol, source
 		var marketUS, availableUS int64
 		var price, size float64
 		var tradeProvider, conditions string
-		if err := rows.Scan(&marketUS, &price, &size, &tradeProvider, &conditions, &availableUS); err != nil {
+		var checkBook bool
+		var bid, ask float64
+		if err := rows.Scan(&marketUS, &price, &size, &tradeProvider, &conditions, &bid, &ask, &checkBook, &availableUS); err != nil {
 			return SessionTradeStats{}, err
 		}
-		flags := recordedFlags(tradeProvider, conditions, price, size, marketUS)
+		flags := recordedFlags(tradeProvider, conditions, price, size, marketUS, checkBook, bid, ask)
 		oc, hl := tape.UpdatesOpenClose(flags), tape.UpdatesHighLow(flags)
 		if !oc && !hl {
 			continue
@@ -1131,14 +1137,14 @@ func (d *Database) EligibleSessionTradeStats(ctx context.Context, symbol, source
 
 func ScanEvent(rows *sql.Rows) (Event, error) {
 	var event Event
-	var excluded bool
-	err := rows.Scan(&event.ID, &event.Kind, &event.Source, &event.Provider, &event.EventUS, &event.MarketTimeUS, &event.SequenceID, &event.ReceivedUS, &event.ExchangeTimeMS, &event.Price, &event.Size, &event.Class, &event.Side, &event.Bid, &event.Ask, &event.BidSize, &event.AskSize, &event.ChartEligible, &event.Conditions, &excluded)
+	var excluded, checkBook bool
+	err := rows.Scan(&event.ID, &event.Kind, &event.Source, &event.Provider, &event.EventUS, &event.MarketTimeUS, &event.SequenceID, &event.ReceivedUS, &event.ExchangeTimeMS, &event.Price, &event.Size, &event.Class, &event.Side, &event.Bid, &event.Ask, &event.BidSize, &event.AskSize, &event.ChartEligible, &event.Conditions, &excluded, &checkBook)
 
 	if event.Kind == "trade" && event.Provider == "massive" {
 		if event.ExchangeTimeMS > 0 {
 			event.MarketTimeUS = event.ExchangeTimeMS * 1000
 		}
-		event.Flags = recordedFlags(event.Provider, event.Conditions, event.Price, event.Size, event.MarketTimeUS)
+		event.Flags = recordedFlags(event.Provider, event.Conditions, event.Price, event.Size, event.MarketTimeUS, checkBook, event.Bid, event.Ask)
 		if excluded {
 			event.Flags = tape.RulesPresent
 		}
@@ -1147,14 +1153,30 @@ func ScanEvent(rows *sql.Rows) (Event, error) {
 	return event, err
 }
 
-func recordedFlags(provider, conditions string, price, size float64, marketUS int64) uint8 {
+// New writes preserve the decision. For older recordings, check the
+// indexed quote history only for off-market TRF reports. Use exactly the
+// recorded book, and never borrow a quote from after the execution arrived.
+var outlierSQL = fmt.Sprintf(`CASE
+ WHEN chart_exclusion_reason='massive_quote_outlier' THEN 1
+ WHEN provider='massive' AND source='live' AND exchange='4' AND conditions='12'
+ AND (price>ask+0.10 OR price<bid-0.10) AND bid>0 AND ask>bid THEN EXISTS (
+ SELECT 1 FROM quotes q WHERE q.symbol=trades.symbol AND q.source='live' AND q.provider='massive'
+ AND q.event_us BETWEEN trades.event_us-%d AND trades.event_us
+ AND q.bid=trades.bid AND q.ask=trades.ask)
+ ELSE 0 END`, tape.QuoteWindowUS)
+
+func recordedFlags(provider, conditions string, price, size float64, marketUS int64, checkBook bool, bid, ask float64) uint8 {
 	if provider != "massive" {
 		return 0
 	}
 	if ok, _ := tape.ChartEligibility(tape.TradeEligibilityInput{Price: price, Size: size}); !ok {
 		return tape.RulesPresent
 	}
-	return tape.MassiveIntradayFlags(conditions, time.UnixMicro(marketUS))
+	flags := tape.MassiveIntradayFlags(conditions, time.UnixMicro(marketUS))
+	if checkBook && tape.TRFOutlier(price, bid, ask) {
+		return flags &^ (tape.PriceOpenClose | tape.PriceHighLow | tape.PriceLast)
+	}
+	return flags
 }
 
 func normalizeTradeRecord(r *TradeRecord) {
@@ -1174,9 +1196,11 @@ func normalizeTradeRecord(r *TradeRecord) {
 		r.FeedType = tape.FeedLast
 	}
 	if r.Provider == "massive" && !r.Unreported && (r.ChartExclusionReason == "" || r.ChartExclusionReason == "massive_sale_condition") {
-		flags := recordedFlags(r.Provider, r.Conditions, r.Price, r.Size, r.MarketTimeUS)
+		flags := recordedFlags(r.Provider, r.Conditions, r.Price, r.Size, r.MarketTimeUS, r.QuoteOutlier, r.Bid, r.Ask)
 		r.ChartEligible = tape.UpdatesOpenClose(flags)
-		if !r.ChartEligible {
+		if r.QuoteOutlier {
+			r.ChartExclusionReason = "massive_quote_outlier"
+		} else if !r.ChartEligible {
 			r.ChartExclusionReason = "massive_sale_condition"
 		}
 	}

@@ -165,9 +165,9 @@ func (f *Gateway) event(symbol string, e marketgateway.Event) {
 	if t.Size <= 0 {
 		flags = tape.RulesPresent
 	}
-	tr := f.store.AddTradeWithRules(symbol, time.UnixMilli(e.EventMS), received, t.Price, t.Size, flags, conditions)
+	tr := f.store.AddMassiveTrade(symbol, time.UnixMilli(e.EventMS), received, t.Price, t.Size, flags, conditions, t.Exchange)
 	if f.recorder != nil {
-		f.recorder.RecordTrade(storage.TradeRecord{Symbol: symbol, EventUS: tr.ReceivedUS, ReceivedUS: tr.ReceivedUS, MarketTimeUS: e.EventMS * 1000, RingSeq: tr.Seq, ExchangeTimeMS: e.EventMS, Price: t.Price, Size: t.Size, Class: tr.Class, Side: tr.Side, Bid: tr.Bid, Ask: tr.Ask, Exchange: strconv.Itoa(int(t.Exchange)), Conditions: conditions, Source: "live", Provider: "massive"})
+		f.recorder.RecordTrade(storage.TradeRecord{Symbol: symbol, EventUS: tr.ReceivedUS, ReceivedUS: tr.ReceivedUS, MarketTimeUS: e.EventMS * 1000, RingSeq: tr.Seq, ExchangeTimeMS: e.EventMS, Price: t.Price, Size: t.Size, Class: tr.Class, Side: tr.Side, Bid: tr.Bid, Ask: tr.Ask, Exchange: strconv.Itoa(int(t.Exchange)), Conditions: conditions, QuoteOutlier: tr.Flags != flags, Source: "live", Provider: "massive"})
 	}
 }
 func (f *Gateway) quote(symbol string, at int64, bid, ask, bs, as float64, received time.Time) {
@@ -232,11 +232,14 @@ func (f *Gateway) snapshot(ctx context.Context, symbol string) {
 	f.store.UpdatePreviousClose(symbol, s.Ticker.Prev.C)
 	tr := s.Ticker.Trade
 	tradeMS := marketgateway.Millis(tr.Timestamp)
-	if tr.Size > 0 && tradeMS > 0 && tradeMS <= time.Now().Add(time.Second).UnixMilli() && tape.UpdatesLastPrice(tape.MassiveIntradayFlags(formatConditionCodes(tr.Conditions), time.UnixMilli(tradeMS))) {
-		f.store.UpdateLastPrice(symbol, tr.Price, tradeMS)
-	}
 	q := s.Ticker.Quote
 	at := marketgateway.Millis(q.T)
+	conditions := formatConditionCodes(tr.Conditions)
+	flags := tape.MassiveIntradayFlags(conditions, time.UnixMilli(tradeMS))
+	flags = tape.MassiveQuoteFlags(flags, tr.Exchange, conditions, tr.Price, q.Bid, q.Ask, (tradeMS-at)*1000)
+	if tr.Size > 0 && tradeMS > 0 && tradeMS <= time.Now().Add(time.Second).UnixMilli() && tape.UpdatesLastPrice(flags) {
+		f.store.UpdateLastPrice(symbol, tr.Price, tradeMS)
+	}
 	if time.Now().UnixMilli()-at <= 5000 {
 		f.quote(symbol, at, q.Bid, q.Ask, q.BS, q.AS, time.Now())
 	}
